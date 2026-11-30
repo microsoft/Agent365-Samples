@@ -166,9 +166,9 @@ $token = Get-MsalToken `
 $env:GRAPH_TOKEN = $token.AccessToken
 ```
 
-### 5. Confirm MCP service access
+### 5. Start the MCP Platform server
 
-The configuration above connects the agent to your local W365 Computer Use MCP endpoint. Ensure that endpoint is running and accessible.
+Ensure the MCP Platform is running locally on port 52857, or update the `McpServer:Url` in your config.
 
 ### 6. Run the agent
 
