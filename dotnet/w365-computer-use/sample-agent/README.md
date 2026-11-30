@@ -25,7 +25,7 @@ It supports two model types:
 ## Demonstrates
 
 - Session-aware MCP discovery and desktop/browser tool calls.
-- Optional W365 session kind, display dimensions, browser selection and assigned-pool targeting, with unchanged defaults.
+- Optional W365 session kind, display dimensions, browser selection, assigned-pool targeting and MCP protocol selection, with unchanged defaults.
 - Human sign-in handoff, bounded readiness checks, same-session task resumption and cleanup.
 
 ## Architecture
@@ -239,7 +239,7 @@ dotnet run
 
 #### V3 session examples
 
-V3 adds optional session kinds, display/browser settings, assigned-pool targeting, and human sign-in readiness. Try the following chat prompts **one session at a time**. Say **"end my session"** before trying another startup example; options cannot be changed on an active or pending session. These are explicit chat choices, not appsettings or environment-variable defaults.
+Session startup supports optional session kinds, display/browser settings, assigned-pool targeting, MCP protocol selection, and human sign-in readiness. Try the following chat prompts **one session at a time**. Say **"end my session"** before trying another startup example; options cannot be changed on an active or pending session. These are explicit chat choices, not appsettings or environment-variable defaults.
 
 | Scenario | Playground message | Expected `StartSession` arguments |
 |----------|--------------------|-----------------------------------|
@@ -248,6 +248,7 @@ V3 adds optional session kinds, display/browser settings, assigned-pool targetin
 | Explicit agentic session | "Start an agentic W365 session with a display 1920 pixels wide by 1080 pixels tall using chromium browser mode and open Notepad" | `{"sessionKind":"agentic","sessionProperties":{"displayWidth":1920,"displayHeight":1080,"browserMode":"chromium"}}` |
 | Explicit local session | "Start a local W365 session and open Notepad" | `{"sessionKind":"local"}` |
 | Target an assigned pool | "Start a local W365 session using pool ID assigned-pool-id and open Notepad" | `{"sessionKind":"local","sessionProperties":{"poolId":"assigned-pool-id"}}` |
+| Request MCP v2 | "Start a W365 session using MCP v2 and chromium browser mode and open Notepad" | `{"sessionProperties":{"mcpProtocolVersion":"2.0","browserMode":"chromium"}}` |
 | Human session with settings | "Start a human W365 session with a display 1600 pixels wide by 900 pixels tall using chromium browser mode and open Notepad" | `{"sessionKind":"human","sessionProperties":{"displayWidth":1600,"displayHeight":900,"browserMode":"chromium"}}` |
 
 Use an agentic `BEARER_TOKEN` for default/agentic tests. For the human example, follow [Development human bearer token](#development-human-bearer-token): use a compatible **human-user** W365 token and restart the local Development process after changing it. `local` supports compatible human or agent callers; app-only callers cannot select explicit kinds. Playground does not turn an agent token into a human token. The hosted EasyAuth flow requires validated channel sender attribution and should be tested separately using the [hosted human live verification](#hosted-human-live-verification-only-after-approval) steps.
@@ -337,6 +338,10 @@ To target an assigned pool, send `"arguments": {"sessionKind": "local", "session
 
 The server queries only the specified assigned pool, without enumerating pools or failing over. An unassigned or ineligible pool returns `No Pools have been assigned to this user with the given constraints`; an eligible pool with no free session returns a capacity error. The sample surfaces these errors without removing or substituting the pool.
 
+To request MCP v2, send `"arguments": {"sessionProperties": {"mcpProtocolVersion": "2.0"}}`. The only accepted version strings are `"1.0"` and `"2.0"`. MCP protocol selection is independent of `sessionKind`: it can be supplied alone or combined with an explicit kind and pool ID. `"2.0"` cannot be combined with `"browserMode": "legacy"`; use `"chromium"` or omit the browser mode. Omission leaves existing startup arguments unchanged. `"1.0"` or omission uses the pool's protocol rather than forcing a downgrade.
+
+`StartSession` and `GetSessionDetails` report the resolved `mcpProtocolVersion`, which can differ from the requested value. Missing startup metadata is treated as `"1.0"` for compatibility. The sample retains the resolved version, logs it at startup, and reports it through the status callback when a protocol was explicitly requested. It discovers the tools for the returned session instead of assuming that requesting `"2.0"` guarantees a v2 session. Service availability and pool compatibility still apply; errors do not cause the sample to drop the requested version and retry. The gateway handles the backend protocol, so callers continue using `sessionId` for discovery and remote tool calls. MCP v2 resource-reading support is not added by this sample.
+
 The response retains its existing fields, includes a `sessionId`, and may include `screenShareUrl`, `connectivityUrl` and `awaitingHumanLogin`. A successful human-session start is **not** necessarily ready for remote tools. If `awaitingHumanLogin` is true, present `connectivityUrl` to the human and ask them to open it and sign in promptly; it is not `screenShareUrl`. Retain the same `sessionId` and use bounded progress checks rather than creating another session. Pass that ID when inspecting progress:
 
 ```json
@@ -398,7 +403,7 @@ var transport = new SseClientTransportOptions
 
 ### Optional session settings and human sign-in
 
-All W365 session options come **only from explicit chat requests**, for example **"Start a human W365 session at 1600 by 900 using chromium browser mode and open Notepad"**, **"Start a local W365 session using pool ID assigned-pool-id"**, or **"Start an agentic W365 session using legacy browser mode"**. Session kind, display dimensions, browser mode, and pool ID are not read from app settings or environment variables.
+All W365 session options come **only from explicit chat requests**, for example **"Start a human W365 session at 1600 by 900 using chromium browser mode and open Notepad"**, **"Start a local W365 session using pool ID assigned-pool-id"**, or **"Start a W365 session using MCP v2 and chromium browser mode"**. Session kind, display dimensions, browser mode, pool ID, and MCP protocol version are not read from app settings or environment variables.
 
 The chat router extracts options before session startup, without calling remote tools. Incidental words such as "human resources", numbers in a task, resizing an application window, simply opening Chrome, and questions about session settings do not select options. If routing fails or returns invalid, unsupported, or ambiguous options, the turn reports an error instead of starting a potentially unintended default session. Options cannot change or replace an active session: end it first, then explicitly request a new session with the desired options.
 
@@ -739,6 +744,8 @@ This is a verification recipe, not authorization to change infrastructure, conse
 | Resume says session options cannot be changed | Use the separate **Continue after sign-in** action, or say "continue my pending request" without repeating `human`, dimensions, or browser options. Explicit options are blocked while a session/request is pinned, even when the repeated values are unchanged. To change options, end the existing session first |
 | Invalid display/browser option | Use positive integer dimensions and `chromium` or `legacy` |
 | Invalid pool ID / missing kind | Supply a nonblank assigned `poolId` of at most 256 characters and explicitly request `local`, `human`, or `agentic`. A pool ID is not a session ID |
+| Invalid MCP protocol / incompatible browser | Request MCP protocol `"1.0"` or `"2.0"` as a string. MCP `"2.0"` cannot use `legacy` browser mode. End an existing session before changing its protocol |
+| Resolved MCP protocol differs from request | Use the resolved `mcpProtocolVersion` returned by the service, not the requested value, to identify the session protocol. Check service and pool compatibility; the sample does not force a downgrade or retry with the version removed |
 | Selected pool unavailable | Check the caller's assignment/eligibility for that exact pool. Assignment errors differ from capacity errors; the sample does not retry another pool |
 | Unavailable kind / incompatible caller | Check service availability and token identity; an agentic token cannot request `human`, and app-only callers cannot select explicit kinds |
 | W365 gateway HTTP 403 | Check the configured service endpoint against the access token's intended resource and delegated scope. A 403 alone does not establish missing consent or its exact cause; do not broaden token validation |

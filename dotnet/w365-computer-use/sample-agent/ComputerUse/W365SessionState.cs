@@ -13,6 +13,7 @@ internal sealed class W365SessionState
     public bool AwaitingHumanLogin { get; private set; }
     public string? ConnectivityUrl { get; private set; }
     public string? ScreenShareUrl { get; private set; }
+    public string McpProtocolVersion { get; private set; } = "1.0";
     private bool readinessReported;
 
     public void MarkPending() => AwaitingHumanLogin = true;
@@ -45,6 +46,17 @@ internal sealed class W365SessionState
         else if (id != null && !string.Equals(id, SessionId, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("W365 GetSessionDetails returned a different sessionId.");
+        }
+
+        if (Property(payload, "mcpProtocolVersion") is { } protocol)
+        {
+            if (protocol.ValueKind != JsonValueKind.String || protocol.GetString() is not ("1.0" or "2.0"))
+                throw new InvalidOperationException("W365 mcpProtocolVersion must be 1.0 or 2.0. The session is retained; retry or end it.");
+            McpProtocolVersion = protocol.GetString()!;
+        }
+        else if (starting)
+        {
+            McpProtocolVersion = "1.0";
         }
 
         readinessReported = Property(payload, "awaitingHumanLogin") != null;

@@ -10,10 +10,11 @@ public sealed record W365SessionOptions(
     int? DisplayWidth = null,
     int? DisplayHeight = null,
     string? BrowserMode = null,
-    string? PoolId = null)
+    string? PoolId = null,
+    string? McpProtocolVersion = null)
 {
     internal bool HasExplicitOptions =>
-        SessionKind != null || DisplayWidth != null || DisplayHeight != null || BrowserMode != null || PoolId != null;
+        SessionKind != null || DisplayWidth != null || DisplayHeight != null || BrowserMode != null || PoolId != null || McpProtocolVersion != null;
 
     internal static W365SessionOptions FromChat(string? sessionKind, JsonElement properties)
     {
@@ -21,6 +22,7 @@ public sealed record W365SessionOptions(
         int? displayHeight = null;
         string? browserMode = null;
         string? poolId = null;
+        string? mcpProtocolVersion = null;
         if (properties.ValueKind != JsonValueKind.Null)
         {
             if (properties.ValueKind != JsonValueKind.Object)
@@ -46,13 +48,16 @@ public sealed record W365SessionOptions(
                     case "poolId" when property.Value.ValueKind == JsonValueKind.String:
                         poolId = property.Value.GetString();
                         break;
+                    case "mcpProtocolVersion" when property.Value.ValueKind == JsonValueKind.String:
+                        mcpProtocolVersion = property.Value.GetString();
+                        break;
                     default:
                         throw new InvalidOperationException($"The chat router returned an unsupported session property or value: {property.Name}.");
                 }
             }
         }
 
-        var options = new W365SessionOptions(sessionKind, displayWidth, displayHeight, browserMode, poolId);
+        var options = new W365SessionOptions(sessionKind, displayWidth, displayHeight, browserMode, poolId, mcpProtocolVersion);
         options.Validate();
         return options;
     }
@@ -72,6 +77,10 @@ public sealed record W365SessionOptions(
             throw new InvalidOperationException("The session display dimensions requested in chat must be positive integers.");
         if (BrowserMode is not (null or "chromium" or "legacy"))
             throw new InvalidOperationException("The session browser mode requested in chat must be chromium or legacy, or omitted.");
+        if (McpProtocolVersion is not (null or "1.0" or "2.0"))
+            throw new InvalidOperationException("The session mcpProtocolVersion requested in chat must be 1.0 or 2.0, or omitted.");
+        if (McpProtocolVersion == "2.0" && BrowserMode == "legacy")
+            throw new InvalidOperationException("MCP protocol 2.0 does not support legacy browser mode. Request chromium or omit the browser mode.");
         if (PoolId != null)
         {
             if (string.IsNullOrWhiteSpace(PoolId) || PoolId.Length > 256)
@@ -91,6 +100,7 @@ public sealed record W365SessionOptions(
         if (DisplayHeight is { } height) properties["displayHeight"] = height;
         if (BrowserMode != null) properties["browserMode"] = BrowserMode;
         if (PoolId != null) properties["poolId"] = PoolId;
+        if (McpProtocolVersion != null) properties["mcpProtocolVersion"] = McpProtocolVersion;
         if (properties.Count > 0) arguments["sessionProperties"] = properties;
         return arguments;
     }
