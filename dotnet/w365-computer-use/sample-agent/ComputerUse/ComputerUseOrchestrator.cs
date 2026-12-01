@@ -436,10 +436,29 @@ public class ComputerUseOrchestrator
 
             Set sessionProperties to an object containing ONLY session settings explicitly
             requested in the latest userMessage: displayWidth and displayHeight as positive
-            integers, and browserMode as "chromium" or "legacy". Omit unspecified properties;
+            integers, browserMode as "chromium" or "legacy", mcpProtocolVersion as "1.0" or "2.0",
+            and poolId as an assigned pool ID
+            string containing a non-whitespace character and at most 256 characters.
+            Omit unspecified properties;
             use null when none are requested. For example, "Start a human W365 session at
             1600 by 900 using chromium browser mode" means sessionKind "human" and
             sessionProperties {"displayWidth":1600,"displayHeight":900,"browserMode":"chromium"}.
+            For example, "Start a local W365 session using pool ID assigned-pool" means
+            sessionKind "local" and sessionProperties {"poolId":"assigned-pool"}.
+            Preserve an explicitly supplied pool ID exactly; do not trim or substitute it.
+            A pool ID is not an allocated sessionId. Do not treat selecting or inspecting an
+            existing session as pool targeting. Never infer a pool from a task or pendingTask.
+            A poolId requires an explicitly requested local, human, or agentic sessionKind.
+            If the user requests pool targeting without an explicit kind, leave sessionKind
+            null and include the requested poolId so the host rejects it; never infer a kind.
+            Never omit a requested pool or select a different pool to bypass an error.
+            An explicit request to start/use a W365 session with MCP v2 means
+            sessionProperties {"mcpProtocolVersion":"2.0"}; MCP v1 means "1.0".
+            MCP protocol version is separate from sessionKind and does not imply a kind or pool.
+            Omit mcpProtocolVersion unless explicitly requested; never infer it from a model name,
+            a reference to the session API version, or a question about MCP.
+            MCP 2.0 does not support legacy browser mode. Preserve both requested settings so the
+            host rejects that combination; never silently change the protocol or browser.
             Do not infer settings from pendingTask, incidental numbers, quoted examples,
             comparison questions, resizing an application window, or simply opening a browser.
             Never turn "open Chrome" into a session browserMode request. Do not invent defaults,
@@ -494,7 +513,7 @@ public class ComputerUseOrchestrator
         {
             _logger.LogWarning(ex, "Chat intent classification failed; no W365 session will be started for this turn.");
             throw new InvalidOperationException(
-                "I couldn't determine the desktop request and session options reliably. Please retry with explicit options: local, human, or agentic session kind; positive-integer displayWidth/displayHeight; and chromium or legacy browserMode. No W365 session was started for this turn.", ex);
+                "I couldn't determine the desktop request and session options reliably. Please retry with explicit options: local, human, or agentic session kind; positive-integer displayWidth/displayHeight; chromium or legacy browserMode; MCP protocol 1.0 or 2.0 (2.0 cannot use legacy browser mode); and, optionally, a nonblank poolId of at most 256 characters with an explicit session kind. No W365 session was started for this turn.", ex);
         }
     }
 
@@ -595,7 +614,7 @@ public class ComputerUseOrchestrator
                         || !string.IsNullOrWhiteSpace(prestartedW365SessionId)
                         || TryExtractSessionId(userMessage, out _)))
                 {
-                    return "A W365 session is already active or selected. Its session options cannot be changed. End that session first, then request a new session with the desired kind, display dimensions, or browser mode.";
+                    return "A W365 session is already active or selected. Its session options cannot be changed. End that session first, then request a new session with the desired kind, display dimensions, browser mode, pool ID, or MCP protocol version.";
                 }
                 if (session.HumanOwner != null)
                 {
@@ -830,6 +849,13 @@ public class ComputerUseOrchestrator
             {
                 session.PendingTask ??= userMessage;
                 throw;
+            }
+
+            if (acquiringSession && session.RequestedSessionOptions.McpProtocolVersion is { } requestedProtocol
+                && onStatusUpdate != null)
+            {
+                var resolvedProtocol = session.Lifecycle.McpProtocolVersion;
+                await onStatusUpdate($"W365 session uses MCP protocol {resolvedProtocol} (requested {requestedProtocol}).");
             }
 
             if (session.Lifecycle.AwaitingHumanLogin)
@@ -1402,7 +1428,8 @@ public class ComputerUseOrchestrator
         {
             session.ScreenShareUrlsBySessionId[sessionId] = screenShareUrl;
         }
-        _logger.LogInformation("Started explicit W365 session {SessionId}", sessionId);
+        _logger.LogInformation("Started explicit W365 session {SessionId} with resolved MCP protocol {McpProtocolVersion}",
+            sessionId, session.Lifecycle.McpProtocolVersion);
         if (session.Lifecycle.AwaitingHumanLogin) throw new W365HumanLoginRequiredException();
     }
 
