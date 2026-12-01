@@ -196,6 +196,8 @@ class _BoundedHostingAuth(MsalAuth):
 
     def _create_client_application(self, tenant_id=None):
         config = self.configuration
+        # SDK 1.10 helpers require MsalConnectionSettings; 1.9 uses the legacy view.
+        sdk_config = getattr(self, "config", config)
         if config.AUTH_TYPE == AuthTypes.identity_proxy_manager:
             return self._managed_identity(config.CLIENT_ID)
         if config.AUTH_TYPE == AuthTypes.client_secret:
@@ -225,8 +227,8 @@ class _BoundedHostingAuth(MsalAuth):
         return msal.ConfidentialClientApplication(
             client_id=config.CLIENT_ID,
             client_credential=credential,
-            authority=self._resolve_authority(config, tenant_id),
-            azure_region=self._resolve_azure_region(config),
+            authority=self._resolve_authority(sdk_config, tenant_id),
+            azure_region=self._resolve_azure_region(sdk_config),
             http_client=self._http_client,
             timeout=HTTP_TIMEOUT_SECONDS,
         )

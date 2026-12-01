@@ -260,6 +260,28 @@ class BoundedTransportTests(unittest.TestCase):
             client_secret="synthetic-secret", federated_client_id="managed-identity",
         )
 
+    def test_native_sdk_settings_are_passed_to_authority_and_region_helpers(self):
+        http_client = tokens._BoundedHttpClient()
+        config = self.configuration()
+        provider = tokens._BoundedHostingAuth(config, http_client)
+        settings = SimpleNamespace(azure_region="test-region")
+        try:
+            with patch.object(
+                tokens._BoundedHostingAuth, "config", property(lambda _: settings), create=True,
+            ), patch.object(
+                tokens._BoundedHostingAuth, "_resolve_authority", return_value="https://example.invalid",
+            ) as authority, patch.object(
+                tokens._BoundedHostingAuth, "_resolve_azure_region",
+                side_effect=lambda native: native.azure_region,
+            ) as region, patch.object(tokens.msal, "ConfidentialClientApplication") as application:
+                provider._create_client_application("tenant")
+            authority.assert_called_once_with(settings, "tenant")
+            region.assert_called_once_with(settings)
+            self.assertEqual(application.call_args.kwargs["azure_region"], "test-region")
+            self.assertIs(application.call_args.kwargs["http_client"], http_client)
+        finally:
+            http_client.close()
+
     def test_http_timeout_overrides_missing_and_unbounded_caller_timeouts(self):
         client = tokens._BoundedHttpClient()
         try:
