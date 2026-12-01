@@ -31,6 +31,9 @@ This sample uses the following Microsoft Agents and Agent 365 packages:
 - [microsoft-agents-a365-runtime · PyPI](https://pypi.org/project/microsoft-agents-a365-runtime/)
 - [microsoft-agents-a365-tooling · PyPI](https://pypi.org/project/microsoft-agents-a365-tooling/)
 
+> [!IMPORTANT]
+> This sample uses the deprecated Agent 365 observability packages (`microsoft-agents-a365-observability-*`), which are retired in Agent 365 SDK v3. Don't use this pattern for a new observability integration. Use the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`microsoft-opentelemetry`) instead. For a sample that already uses the distro, see [`python/autonomous/github-trending`](../../autonomous/github-trending).
+
 For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
 
 ## Prerequisites
@@ -237,7 +240,9 @@ MCP tools require proper Azure authentication:
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-python/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing
 

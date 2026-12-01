@@ -19,6 +19,9 @@ This sample uses the following Agent 365 packages:
 - [microsoft-agents-a365-observability-core · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-core/)
 - [microsoft-agents-a365-observability-extensions-openai · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-extensions-openai/)
 
+> [!IMPORTANT]
+> This sample uses the deprecated Agent 365 observability packages (`microsoft-agents-a365-observability-*`), which are retired in Agent 365 SDK v3. Don't use this pattern for a new observability integration. Use the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`microsoft-opentelemetry`) instead. To add the distro to an app that already uses OpenTelemetry, see [Use existing OpenTelemetry instrumentation with the distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry#use-existing-opentelemetry-instrumentation-with-the-distro).
+
 > This is **not** a from-scratch tracing setup. For a full agent host with Microsoft 365 Agents SDK, see the [`python/openai/sample-agent`](../openai/sample-agent) sample.
 
 ## Demonstrates
@@ -133,3 +136,9 @@ On 401/403 verify IDs, blueprint credentials, registration and authorization
 for the exact agent instance; never rewrite incoming baggage to bypass a mismatch. Client
 secrets are for **development**; production should implement the documented
 certificate/managed-identity assertion flow.
+
+## Support
+
+- **Getting help**: See [SUPPORT.md](../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../SECURITY.md)

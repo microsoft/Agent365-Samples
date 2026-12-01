@@ -36,7 +36,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 >
 > To run the template in your local dev machine, you will need:
 >
-> - [Node.js](https://nodejs.org/), supported versions: 18.x or higher
+> - [Node.js](https://nodejs.org/), version 22 or later (the Microsoft 365 Agents SDK and `@microsoft/opentelemetry` packages require Node.js 22+)
 > - [Microsoft 365 Agents Toolkit Visual Studio Code Extension](https://aka.ms/teams-toolkit) latest version 
 > - Prepare your own Azure/openAI API credentials
 > - Azure CLI signed in with `az login`
@@ -68,6 +68,34 @@ hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
 `Agent365.Observability.OtelWrite` application-role step printed by
 `a365 setup all --aiteammate`; AI Teammate S2S without it has not been validated.
 
+
+## Running the Agent from the command line
+
+1. Install dependencies:
+
+   ```bash
+   npm install
+   ```
+
+1. Create your `.env` file from the template. The agent reads its LLM settings from `.env` at startup, so do this before you start it.
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   On Windows PowerShell, use `Copy-Item .env.example .env`.
+
+1. In `.env`, set either `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_ENDPOINT`, and `AZURE_OPENAI_DEPLOYMENT` (Azure OpenAI), or `OPENAI_API_KEY` (OpenAI). Leave `ENABLE_A365_OBSERVABILITY_EXPORTER=false` until you have real `AGENT365_OBS_*` values.
+
+1. Start the agent:
+
+   ```bash
+   npm run dev
+   ```
+
+   When the agent is running, the console shows `Server listening on http://127.0.0.1:3978`, and `http://127.0.0.1:3978/api/health` returns `{"status":"healthy",...}`. Messages are received on `/api/messages`.
+
+If no LLM settings are configured, the agent stops at startup with `No OpenAI credentials found. Copy .env.example to .env, then set either ...`. Complete steps 2 and 3, then save a file or type `rs` to restart `nodemon`.
 
 ## Running the Agent in Microsoft 365 Agents Playground
 
@@ -152,7 +180,8 @@ For a detailed explanation of the agent code and implementation, see the [Agent 
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-nodejs/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
 - **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing

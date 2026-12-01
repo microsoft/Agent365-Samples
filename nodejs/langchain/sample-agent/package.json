@@ -48,6 +48,7 @@
     "@types/node": "^20.14.9",
     "nodemon": "^3.1.10",
     "ts-node": "^10.9.2",
+    "typescript": "^5.9.2",
     "env-cmd": "^11.0.0"
   }
 }

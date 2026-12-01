@@ -127,7 +127,7 @@ use the same final title, including when resuming an older checkpoint.
 
 Install on your dev box:
 
-- **Node.js ≥ 20** (`node --version`) — required by the patched MSAL Node dependency (7.1.0+)
+- **Node.js ≥ 22** (`node --version`) — required by the Microsoft 365 Agents SDK (`@microsoft/agents-hosting`) and the patched MSAL Node dependency (7.1.0+)
 - **npm ≥ 9**
 - **Azure CLI** (`az --version`) — needed for the one-shot Graph scope grants
 - **PowerShell 7+** — the bootstrap script assumes it
@@ -137,9 +137,9 @@ Install on your dev box:
   winget install Microsoft.devtunnel
   devtunnel user login   # sign in with your M365 tenant account
   ```
-- **Agent 365 CLI** — installs the `a365` command:
+- **Agent 365 CLI** — installs the `a365` command (a .NET tool; requires the [.NET SDK](https://dotnet.microsoft.com/download)). See [Agent 365 CLI](https://learn.microsoft.com/microsoft-agent-365/developer/agent-365-cli) for supported .NET versions:
   ```powershell
-  npm i -g @microsoft/agents-a365-cli
+  dotnet tool install --global Microsoft.Agents.A365.DevTools.Cli
   a365 --version
   ```
 
@@ -399,6 +399,9 @@ Keep `@openai/agents` on `^0.7.0`, `openai` on `^6.26.0`, and `zod` on
 peer dependencies. If npm reports `ERESOLVE`, check that your dependency ranges
 match this sample and rerun `npm install`; do not bypass peer checks with
 `--force` or `--legacy-peer-deps`.
+
+> [!IMPORTANT]
+> This scenario uses the deprecated Agent 365 observability packages (`@microsoft/agents-a365-observability*`), which are retired in Agent 365 SDK v3. Don't use this pattern for a new observability integration. Use the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`@microsoft/opentelemetry`) instead. For a scenario that already uses the distro, see [`scenarios/career-coach`](../career-coach).
 
 ---
 
@@ -837,3 +840,9 @@ our `PersistentMap`-backed stores).
 - Test each of the seven flows in §8 against a fresh tenant to prove
   reproducibility.
 - File issues if something in the setup guide doesn't match your experience.
+
+## Support
+
+- **Getting help**: See [SUPPORT.md](../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../SECURITY.md)

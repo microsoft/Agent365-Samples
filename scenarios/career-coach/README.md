@@ -55,7 +55,7 @@ This sample uses the following Microsoft Agents and Agent 365 packages:
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | **20.x or 22.x** | Tested on 22.14. `nvm-windows` or `nvm` recommended. |
+| Node.js | **22.x or later** | Required by the Microsoft 365 Agents SDK and `@microsoft/opentelemetry` packages; use the latest patch release of your Node.js line. `nvm-windows` or `nvm` recommended. |
 | PowerShell | 5.1 or 7.x | Every terminal snippet in this guide uses PowerShell. |
 | VS Code | 1.90+ | Optional but recommended (Copilot Chat + integrated terminal). |
 | Azure subscription | any | For Azure OpenAI (GPT-4o deployment) + the A365 app registration. |
@@ -616,5 +616,6 @@ Set the cloud env vars (Azure OpenAI, agentic auth, observability, SharePoint) a
 This sample is provided as-is under the terms in the repository [`LICENSE.md`](../../LICENSE.md) (MIT). It is a scenario demonstration, not a supported product.
 
 - **Issues / questions:** open an issue on [microsoft/Agent365-Samples](https://github.com/microsoft/Agent365-Samples/issues).
+- **Getting help:** see the repo [`SUPPORT.md`](../../SUPPORT.md). To report a security vulnerability, see [`SECURITY.md`](../../SECURITY.md).
 - **Contributing:** see the repo [`CONTRIBUTING.md`](../../CONTRIBUTING.md). Contributions require agreement to the Microsoft CLA.
 - **Trademarks:** this project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft trademarks or logos is subject to and must follow [Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general). Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.

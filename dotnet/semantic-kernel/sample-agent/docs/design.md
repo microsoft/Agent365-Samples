@@ -307,8 +307,7 @@ protected async Task TeamsMessageActivityAsync(...)
 <PackageReference Include="Microsoft.SemanticKernel" />
 <PackageReference Include="Microsoft.Agents.Builder" />
 <PackageReference Include="Microsoft.Agents.Hosting.AspNetCore" />
-<PackageReference Include="Microsoft.Agents.A365.Observability" />
-<PackageReference Include="Microsoft.Agents.A365.Observability.Extensions.SemanticKernel" />
+<PackageReference Include="Microsoft.OpenTelemetry" />
 <PackageReference Include="Microsoft.Agents.A365.Tooling.Extensions.SemanticKernel" />
 <PackageReference Include="Microsoft.Agents.A365.Notifications" />
 ```

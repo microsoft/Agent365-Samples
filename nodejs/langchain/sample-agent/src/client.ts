@@ -59,7 +59,7 @@ function createChatModel(): BaseChatModel {
     });
   }
   
-  throw new Error('No OpenAI credentials found. Please set either AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT, or OPENAI_API_KEY.');
+  throw new Error('No OpenAI credentials found. Copy .env.example to .env, then set either AZURE_OPENAI_API_KEY + AZURE_OPENAI_ENDPOINT + AZURE_OPENAI_DEPLOYMENT, or OPENAI_API_KEY.');
 }
 
 const model = createChatModel();

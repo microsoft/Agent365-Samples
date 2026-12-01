@@ -42,9 +42,12 @@ This sample uses the following Microsoft Agents and Agent 365 packages:
 - [@microsoft/agents-copilotstudio-client - npm](https://www.npmjs.com/package/@microsoft/agents-copilotstudio-client)
 - [@microsoft/agents-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-hosting)
 
+> [!IMPORTANT]
+> This sample uses the deprecated Agent 365 observability packages (`@microsoft/agents-a365-observability*`), which are retired in Agent 365 SDK v3. Don't use this pattern for a new observability integration. Use the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`@microsoft/opentelemetry`) instead. For a sample that already uses the distro, see [`nodejs/langchain/sample-agent`](../../langchain/sample-agent) or [`nodejs/claude/sample-agent`](../../claude/sample-agent).
+
 ## Prerequisites
 
-- Node.js 18.x or higher
+- Node.js 22 or later
 - Microsoft Agent 365 SDK
 - Access to **Microsoft Copilot Studio** (Frontier preview program)
 - A published Copilot Studio agent with Web channel enabled
@@ -334,7 +337,8 @@ for await (const activity of client.sendActivityStreaming(userActivity)) {
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-Samples/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
 - **Copilot Studio**: See [Copilot Studio documentation](https://learn.microsoft.com/microsoft-copilot-studio/)
 - **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 

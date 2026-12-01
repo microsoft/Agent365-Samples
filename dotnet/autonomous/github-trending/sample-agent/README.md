@@ -163,6 +163,7 @@ For details on the observability SDK and instrumentation patterns, see the [Agen
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-Samples/issues) section
+- **Getting help**: See [SUPPORT.md](../../../../SUPPORT.md) for how to file issues and get help
 - **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
 - **Security**: For security issues, please see [SECURITY.md](../../../../SECURITY.md)
 
