@@ -7,6 +7,7 @@ const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 // Isolate startup from the developer's credentials and dotenv file.
 for (const key of Object.keys(process.env)) {
@@ -108,17 +109,109 @@ test('adapter rejection after response headers does not attempt another response
 
 test('malformed JSON never logs or returns the request body', async t => {
   const logged = [];
-  t.mock.method(console, 'error', (...args) => logged.push(JSON.stringify(args)));
+  const errors = t.mock.method(console, 'error', (...args) => logged.push(JSON.stringify(args)));
+  t.mock.method(console, 'warn', (...args) => logged.push(JSON.stringify(args)));
   const url = await listen(t, new MyAgent({}));
   const response = await fetch(`${url}/api/messages`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: '{"secret":"private-request-sentinel",',
   });
-  assert.equal(response.status, 500);
+  assert.equal(response.status, 400);
   assert.doesNotMatch(await response.text(), /private-request-sentinel/);
-  assert.ok(logged.some(line => line.includes('INVALID_JSON')));
+  assert.ok(logged.some(line => line.includes('INVALID_REQUEST_BODY')));
   assert.ok(logged.every(line => !line.includes('private-request-sentinel')));
+  assert.equal(errors.mock.callCount(), 0);
   assert.equal((await fetch(`${url}/api/health`)).status, 200);
+});
+
+test('body-parser client errors preserve statuses without exposing payloads or invoking the adapter', async t => {
+  const app = new MyAgent({});
+  const adapter = t.mock.method(app.cloudAdapter, 'process', async () => {
+    throw new Error('Adapter must not run for invalid bodies');
+  });
+  const logged = [];
+  t.mock.method(console, 'warn', (...args) => logged.push(JSON.stringify(args)));
+  const errors = t.mock.method(console, 'error');
+  const url = await listen(t, app);
+  for (const [headers, body, status] of [
+    [{ 'Content-Type': 'application/json' }, JSON.stringify({ text: 'private-body-sentinel'.repeat(8000) }), 413],
+    [{ 'Content-Type': 'application/json; charset=not-a-charset' }, '{"text":"private-body-sentinel"}', 415],
+    [{ 'Content-Type': 'application/json', 'Content-Encoding': 'not-an-encoding' }, '{"text":"private-body-sentinel"}', 415],
+  ]) {
+    const response = await fetch(`${url}/api/messages`, { method: 'POST', headers, body });
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error: 'Invalid message request body.' });
+  }
+  assert.equal(adapter.mock.callCount(), 0);
+  assert.equal(errors.mock.callCount(), 0);
+  assert.ok(logged.every(line => !line.includes('private-body-sentinel')));
+  assert.equal(logged.filter(line => line.includes('INVALID_REQUEST_BODY')).length, 3);
+  assert.equal((await fetch(`${url}/api/health`)).status, 200);
+});
+
+test('outbound adapter errors with a client status remain server errors', async t => {
+  const app = new MyAgent({});
+  t.mock.method(app.cloudAdapter, 'process', async () => {
+    throw Object.assign(new Error('private upstream denial'), { status: 403, expose: true });
+  });
+  const logged = [];
+  t.mock.method(console, 'error', (...args) => logged.push(JSON.stringify(args)));
+  const url = await listen(t, app);
+  const response = await fetch(`${url}/api/messages`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message()),
+  });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Unable to process the message request.' });
+  assert.ok(logged.some(line => line.includes('ADAPTER_REQUEST_FAILED')));
+  assert.ok(logged.every(line => !line.includes('private upstream denial')));
+});
+
+test('shipped Playground settings start anonymously from an unset NODE_ENV without root credentials', () => {
+  const template = fs.readFileSync(path.join(__dirname, '..', 'env', '.env.playground'), 'utf8');
+  const userFile = path.join(directory, '.env.playground.user');
+  const env = { ...process.env, AGENT_ENV_FILE: userFile, ENABLE_OBSERVABILITY: 'false' };
+  delete env.NODE_ENV;
+  delete env.WEBSITE_SITE_NAME;
+  const script = `
+    const assert = require('node:assert/strict');
+    const { once } = require('node:events');
+    const { startServer } = require('./dist/index');
+    const { MyAgent } = require('./dist/hosting');
+    (async () => {
+      assert.equal(process.env.NODE_ENV, 'development');
+      if (process.env.WEBSITE_SITE_NAME) {
+        assert.throws(() => startServer(new MyAgent({})), /client ID|ClientId required/);
+        console.log('APP_SERVICE_GUARD_OK');
+        return;
+      }
+      const app = new MyAgent({});
+      const server = startServer(app);
+      try {
+        await once(server, 'listening');
+        const response = await fetch('http://localhost:' + server.address().port + '/api/health');
+        assert.equal(response.status, 200);
+        console.log('PLAYGROUND_READY');
+      } finally {
+        await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+      }
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `;
+  // Both a fresh template copy and an older user copy get explicit dev mode.
+  for (const contents of [template, template.replace(/^NODE_ENV=.*\r?\n/m, '')]) {
+    fs.writeFileSync(userFile, contents);
+    const result = spawnSync(process.execPath, ['-e', script], {
+      cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 60_000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /PLAYGROUND_READY/);
+  }
+  // The template's development setting never grants anonymous App Service access.
+  const hosted = spawnSync(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...env, WEBSITE_SITE_NAME: 'test-site' }, encoding: 'utf8', timeout: 60_000,
+  });
+  assert.equal(hosted.status, 0, hosted.stderr);
+  assert.match(hosted.stdout, /APP_SERVICE_GUARD_OK/);
 });
 
 test('production, App Service and non-development startup reject missing client IDs', () => {

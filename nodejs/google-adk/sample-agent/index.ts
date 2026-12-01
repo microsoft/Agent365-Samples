@@ -42,7 +42,7 @@ export function startServer(agentApp: MyAgent) {
   }
   if (!authConfig.clientId?.trim()) {
     if (!allowAnonymous) {
-      throw new Error('A nonempty authentication client ID is required outside explicit local development.');
+      throw new Error('A nonempty authentication client ID is required. Set NODE_ENV=development for local anonymous testing, or configure the service connection client ID.');
     }
     logger.warn('Anonymous access is enabled for local development only.');
   }
@@ -78,14 +78,31 @@ export function startServer(agentApp: MyAgent) {
   });
 
   app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
-    logger.error('Message request failed.', {
-      category: error instanceof SyntaxError ? 'INVALID_JSON' : 'ADAPTER_REQUEST_FAILED',
-    });
+    const parserStatuses: Record<string, number> = {
+      'entity.parse.failed': 400,
+      'entity.too.large': 413,
+      'charset.unsupported': 415,
+      'encoding.unsupported': 415,
+    };
+    const parserStatus = typeof error === 'object' && error !== null &&
+      'type' in error && typeof error.type === 'string' &&
+      Object.hasOwn(parserStatuses, error.type) && 'expose' in error && error.expose === true &&
+      'status' in error && error.status === parserStatuses[error.type]
+      ? parserStatuses[error.type] : undefined;
+    if (parserStatus) {
+      logger.warn('Message request rejected.', {
+        category: 'INVALID_REQUEST_BODY', status: parserStatus,
+      });
+    } else {
+      logger.error('Message request failed.', { category: 'ADAPTER_REQUEST_FAILED' });
+    }
     if (res.headersSent) {
       next(error);
       return;
     }
-    res.status(500).json({ error: 'Unable to process the message request.' });
+    res.status(parserStatus ?? 500).json({
+      error: parserStatus ? 'Invalid message request body.' : 'Unable to process the message request.',
+    });
   });
 
   // --- Determine host and port ---

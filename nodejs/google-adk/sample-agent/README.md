@@ -30,7 +30,7 @@ To run the template in your local dev machine, you will need:
 
 1. First, select the Microsoft 365 Agents Toolkit icon on the left in the VS Code toolbar.
 2. Copy `env/.env.playground` to the **gitignored** `env/.env.playground.user`. In the user copy only, set `GOOGLE_GENAI_USE_VERTEXAI=FALSE` and `GOOGLE_GENAI_API_KEY=<your-key>` for the public Gemini API. Never put credentials in the tracked template.
-3. Or for Vertex AI, set `GOOGLE_GENAI_USE_VERTEXAI=TRUE`, `GOOGLE_CLOUD_PROJECT=<your-project>`, and `GOOGLE_CLOUD_LOCATION=<your-region>` in the user copy. Keep `AGENT_ENV_FILE=env/.env.playground.user` so startup loads this file rather than the root `.env`. F5 and both Playground scripts use the ignored user file.
+3. Or for Vertex AI, set `GOOGLE_GENAI_USE_VERTEXAI=TRUE`, `GOOGLE_CLOUD_PROJECT=<your-project>`, and `GOOGLE_CLOUD_LOCATION=<your-region>` in the user copy. Keep `AGENT_ENV_FILE=env/.env.playground.user` so startup loads this file rather than the root `.env`, and `NODE_ENV=development` for anonymous local testing. The tracked template also supplies development mode as a fallback for existing user copies; App Service still requires authentication. F5 and both Playground scripts use the ignored user file.
 4. Press F5 to start debugging which launches your agent in Microsoft 365 Agents Playground using a web browser. Select `Debug in Microsoft 365 Agents Playground`.
 5. You can send any message to get a response from the agent.
 
@@ -99,7 +99,7 @@ For local Teams testing through a dev tunnel, keep the service connection values
 
 Anonymous access is permitted only with `NODE_ENV=development` and no Azure App Service marker. Production/App Service (and environments not explicitly marked as local development) must supply a nonempty authentication client ID; configuration-loading errors fail startup before listening. Anonymous message and notification handlers pass no authorization object to the agent.
 
-Rejected adapter processing is handled by Express rather than becoming an unhandled rejection. Requests that fail before a response receive a generic HTTP 500 without exception details; if headers have already been sent, Express handles the connection error. Health endpoints remain available after request failures.
+Rejected adapter processing is handled by Express rather than becoming an unhandled rejection. Adapter failures receive a generic HTTP 500 without exception details. Body-parser client errors retain HTTP 400 for malformed JSON, 413 for oversized bodies, and 415 for unsupported charset/encoding; they are logged as request-body warnings without the payload. Outbound adapter errors with 4xx status codes remain server failures. If headers have already been sent, Express handles the connection error. Health endpoints remain available after request failures.
 
 ### Configuration and observability
 

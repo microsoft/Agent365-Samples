@@ -72,6 +72,7 @@ Teams Message → Express → authorizeJWT → CloudAdapter.process → AgentApp
 - `authorizeJWT(authConfig)` protects all routes after health endpoints
 - Routes `POST /api/messages` through `CloudAdapter.process()` → `AgentApplication.run()`
 - Forwards adapter Promise rejections to Express error handling; responses expose only a generic failure message
+- Preserves body-parser 400/413/415 client responses with sanitized warnings; adapter failures remain generic 500 responses
 - Allows missing JWT settings only in explicit local development; production/App Service fails startup without a client ID
 - Configures hosting baggage middleware and flushes telemetry on SIGINT/SIGTERM shutdown
 
