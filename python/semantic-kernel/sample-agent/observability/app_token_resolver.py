@@ -94,11 +94,10 @@ class AppTokenResolver:
         if retry_after and time.time() < retry_after:
             return
 
+        connection = connection_manager.get_default_connection()
+        if not _WORKERS.acquire(blocking=False):
+            raise RuntimeError("Observability token workers are busy")
         try:
-            connection = connection_manager.get_default_connection()
-            if not _WORKERS.acquire(blocking=False):
-                raise RuntimeError("Observability token workers are busy")
-
             def acquire() -> dict:
                 return _acquire_with_hosting(connection, tenant_id, agent_id)
 

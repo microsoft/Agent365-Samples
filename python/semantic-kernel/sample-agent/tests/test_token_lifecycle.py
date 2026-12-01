@@ -178,6 +178,24 @@ class TokenLifecycleTests(unittest.IsolatedAsyncioTestCase):
                     self.fail("Completed worker did not release its slot")
         self.assertEqual(self.resolver._tokens, {})
 
+    async def test_busy_worker_does_not_backoff_identity_and_retries_when_free(self):
+        slots = threading.BoundedSemaphore(1)
+        slots.acquire()
+        token = app_token()
+        with patch.object(tokens, "_WORKERS", slots), patch.object(
+            tokens, "_acquire_with_hosting", return_value={"access_token": token}
+        ) as acquire:
+            try:
+                with self.assertRaisesRegex(RuntimeError, "workers are busy"):
+                    await self.prefetch()
+                acquire.assert_not_called()
+                self.assertEqual(self.resolver._failures, {})
+            finally:
+                slots.release()
+            await self.prefetch()
+            acquire.assert_called_once()
+            self.assertEqual(self.resolver.resolve("agent", "tenant"), token)
+
     async def test_cancellation_retains_worker_slot_and_sets_backoff(self):
         started, release, finished = threading.Event(), threading.Event(), threading.Event()
         slots = threading.BoundedSemaphore(1)

@@ -10,7 +10,7 @@ import unittest
 import uuid
 from contextlib import redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
 os.environ["MICROSOFT_OTEL_SDKSTATS_DISABLED"] = "true"
@@ -179,6 +179,50 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
             await kernel.invoke(plugin_name="mail", function_name="send", arguments=KernelArguments())
         self.assertEqual(service._send_mcp_request.await_count, 1)
 
+    async def test_manual_fallback_preserves_failures_and_distinguishes_empty_tools(self):
+        client_type = httpx.AsyncClient
+        url = "https://example.invalid"
+        request = httpx.Request("POST", url)
+        failures = {
+            "http": httpx.HTTPStatusError(
+                "synthetic unauthorized", request=request,
+                response=httpx.Response(401, request=request),
+            ),
+            "transport": httpx.ConnectError("synthetic connection failure", request=request),
+        }
+        for scenario in ("http", "transport", "rpc", "empty"):
+            with self.subTest(scenario=scenario):
+                def respond(request):
+                    payload = json.loads(request.content)
+                    if scenario in failures:
+                        raise failures[scenario]
+                    if payload["method"] == "notifications/initialized":
+                        return httpx.Response(204)
+                    result = {"jsonrpc": "2.0", "id": payload["id"], "result": {}}
+                    if payload["method"] == "tools/list":
+                        if scenario == "rpc":
+                            result.pop("result")
+                            result["error"] = {"code": -32603, "message": "synthetic RPC failure"}
+                        else:
+                            result["result"] = {"tools": []}
+                    return httpx.Response(200, json=result)
+
+                service = self.service()
+                service._server_configs = [SimpleNamespace(mcp_server_name="mail", url=url)]
+                service._server_headers = {"mail": {"Authorization": "Bearer synthetic"}}
+                service._create_plugin = Mock(side_effect=ImportError("optional connector unavailable"))
+                with patch("httpx.AsyncClient", side_effect=lambda **kwargs: client_type(
+                    transport=httpx.MockTransport(respond), **kwargs,
+                )):
+                    if scenario in failures:
+                        with self.assertRaises(type(failures[scenario])) as caught:
+                            await service.add_tools_to_kernel(Kernel())
+                        self.assertIs(caught.exception, failures[scenario])
+                    else:
+                        expected = "synthetic RPC failure" if scenario == "rpc" else "returned no tools"
+                        with self.assertRaisesRegex(RuntimeError, expected):
+                            await service.add_tools_to_kernel(Kernel())
+
     async def test_per_turn_connections_are_fresh_even_for_same_caller(self):
         services = []
 
@@ -248,6 +292,80 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
 
 
 class NotificationAndHistoryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_overlapping_turn_usage_is_local_even_when_shared_history_shrinks(self):
+        from openai import AsyncOpenAI
+        from semantic_kernel.connectors.ai.open_ai import OpenAIChatCompletion
+        from opentelemetry import trace
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+        exporter = InMemorySpanExporter()
+        trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(exporter))
+        for shrink in (False, True):
+            with self.subTest(shrink=shrink):
+                exporter.clear()
+                first_started, release_first = asyncio.Event(), asyncio.Event()
+
+                async def respond(request):
+                    messages = json.loads(request.content)["messages"]
+                    prompt = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+                    if prompt == "first prompt":
+                        first_started.set()
+                        await release_first.wait()
+                    prompt_tokens, completion_tokens = (10, 1) if prompt == "first prompt" else (20, 2)
+                    return httpx.Response(200, json={
+                        "id": f"completion-{prompt_tokens}", "object": "chat.completion",
+                        "created": 1, "model": "mock-model",
+                        "choices": [{"index": 0, "message": {
+                            "role": "assistant", "content": f"reply to {prompt}",
+                        }, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+                                  "total_tokens": prompt_tokens + completion_tokens},
+                    })
+
+                agent = SemanticKernelAgent.__new__(SemanticKernelAgent)
+                agent.kernel = Kernel()
+                agent.model_name = "mock-model"
+                agent.provider_name = "openai"
+                agent._chat_histories = {}
+                agent.setup_mcp_tools = AsyncMock()
+                context = SimpleNamespace(activity=Activity(
+                    type="message", channel_id="msteams",
+                    recipient=ChannelAccount(
+                        id="bot", role=RoleTypes.agentic_user,
+                        agentic_app_id=str(uuid.uuid4()), tenant_id=str(uuid.uuid4()),
+                        aad_object_id=str(uuid.uuid4()), agentic_user_id="agent@example.invalid",
+                    ),
+                    from_property=ChannelAccount(id="user", aad_object_id=str(uuid.uuid4())),
+                    conversation=ConversationAccount(id="shared-conversation"),
+                ))
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http_client:
+                    client = AsyncOpenAI(api_key="synthetic", http_client=http_client)
+                    agent.kernel.add_service(OpenAIChatCompletion(ai_model_id="mock-model", async_client=client))
+                    first = asyncio.create_task(agent.process_user_message("first prompt", None, context))
+                    try:
+                        await asyncio.wait_for(first_started.wait(), 5)
+                        second_reply = await agent.process_user_message("second prompt", None, context)
+                        self.assertEqual(second_reply, "reply to second prompt")
+                        if shrink:
+                            for history in agent._chat_histories.values():
+                                history.messages.clear()
+                    finally:
+                        release_first.set()
+                        first_reply = await asyncio.wait_for(first, 5)
+                    self.assertEqual(first_reply, "reply to first prompt")
+                chats = [
+                    span for span in exporter.get_finished_spans()
+                    if span.attributes.get("gen_ai.operation.name") == "chat"
+                ]
+                totals = {
+                    json.loads(span.attributes["gen_ai.input.messages"])[0]["parts"][0]["content"]: (
+                        span.attributes.get("gen_ai.usage.input_tokens"),
+                        span.attributes.get("gen_ai.usage.output_tokens"),
+                    )
+                    for span in chats
+                }
+                self.assertEqual(totals, {"first prompt": (10, 1), "second prompt": (20, 2)})
+
     async def test_real_tool_completions_are_counted_and_email_kernel_has_no_tools(self):
         from openai import AsyncOpenAI
         from semantic_kernel.connectors.ai.open_ai import OpenAIChatCompletion

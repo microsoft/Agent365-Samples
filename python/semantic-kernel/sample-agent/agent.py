@@ -411,7 +411,6 @@ Guidelines:
                         )
                         chat_history = self._get_or_create_chat_history(conversation_id)
                         await chat_history.reduce()
-                        history_start = len(chat_history.messages)
 
                         # Create a thread for this invocation
                         thread = ChatHistoryAgentThread(chat_history=chat_history)
@@ -421,24 +420,22 @@ Guidelines:
                         input_tokens = 0
                         output_tokens = 0
 
+                        async def record_usage(completed):
+                            nonlocal input_tokens, output_tokens
+                            usage = (getattr(completed, "metadata", None) or {}).get("usage")
+                            if usage:
+                                input_tokens += getattr(usage, "prompt_tokens", 0) or 0
+                                output_tokens += getattr(usage, "completion_tokens", 0) or 0
+
                         async for response in agent.invoke(
                             thread=thread,
                             messages=message,
+                            on_intermediate_message=record_usage,
                         ):
+                            await record_usage(response.message)
                             content = response.message.content
                             if content:
                                 response_parts.append(content)
-
-                        # History includes intermediate tool-selection completions as well as the final answer.
-                        for completed in chat_history.messages[history_start:]:
-                            metadata = getattr(completed, "metadata", None)
-                            if metadata:
-                                usage = metadata.get("usage", None)
-                                if usage:
-                                    input_tokens += getattr(usage, "prompt_tokens", 0) or 0
-                                    output_tokens += getattr(
-                                        usage, "completion_tokens", 0
-                                    ) or 0
 
                         await chat_history.reduce()
                         full_response = "".join(response_parts)

@@ -342,13 +342,13 @@ class McpToolRegistrationService:
                     return True
 
                 self._logger.warning("MCP server '%s' returned no tools", server_name)
-                raise
+                return False
 
         except Exception as e:
             self._logger.error(
                 "Failed to discover tools from MCP server '%s': %s", server_name, e
             )
-            return False
+            raise
 
     @staticmethod
     async def _send_mcp_request(client, server_url, method, params, headers):

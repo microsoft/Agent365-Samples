@@ -308,6 +308,8 @@ versus email-reply mode. The Semantic Kernel truncation reducer retains roughly
 20 recent messages (with a five-message threshold and safe tool-call/result
 boundaries); at most 100 histories are retained. The model-usage totals include
 intermediate tool-selection completions, not only the final assistant reply.
+Usage is collected from invocation-local response callbacks rather than a slice
+of shared history, so overlapping turns and history reduction cannot mix totals.
 
 ## Observability
 
@@ -339,6 +341,8 @@ entries. Best-effort prefetch has a ten-second deadline, three-second HTTP
 timeouts, and a four-worker admission cap, so telemetry cannot indefinitely block
 message processing or queue unlimited blocked workers. DNS/OS waits cannot be
 forcibly interrupted, so their worker slots remain reserved until they finish.
+An identity-endpoint acquisition failure uses a 60-second retry backoff. A local
+worker-capacity miss does not: the next turn can retry as soon as a slot is free.
 The bounded hosting transport follows the installed MSAL hosting credential
 configuration (SDK 1.9+); non-MSAL providers and Service Fabric managed identity
 are not supported for telemetry and report acquisition failures without disabling

@@ -423,7 +423,7 @@ class SpanTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self, kernel, **kwargs):
                 self.kernel = kernel
 
-            async def invoke(self, thread, messages):
+            async def invoke(self, thread, messages, on_intermediate_message=None):
                 result = await self.kernel.invoke(
                     plugin_name="test", function_name="echo",
                     arguments=KernelArguments(text=messages),
