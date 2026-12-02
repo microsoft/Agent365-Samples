@@ -29,12 +29,12 @@ from microsoft_agents.hosting.core import (
     Authorization,
     AgentApplication,
     AgentAuthConfiguration,
-    AuthenticationConstants,
     ClaimsIdentity,
     MemoryStorage,
     TurnContext,
     TurnState,
 )
+from microsoft_agents.hosting.core.app import RouteRank
 
 from microsoft_agents.authentication.msal import MsalConnectionManager
 from microsoft_agents.activity import load_configuration_from_env, Activity
@@ -53,9 +53,9 @@ logger = logging.getLogger(__name__)
 from microsoft_agents_a365.notifications.agent_notification import (
     AgentNotification,
     AgentNotificationActivity,
-    ChannelId,
 )
 from microsoft_agents_a365.notifications import EmailResponse, NotificationTypes
+from microsoft_agents_a365.notifications.models import EmailReference, WpxComment
 
 # Load configuration
 load_dotenv()
@@ -80,7 +80,7 @@ class GenericAgentHost:
         
         # Auth handler name can be configured via environment
         # Defaults to empty (no auth handler) - set AUTH_HANDLER_NAME=AGENTIC for production agentic auth
-        self.auth_handler_name = os.getenv("AUTH_HANDLER_NAME", "") or None
+        self.auth_handler_name = os.getenv("AUTH_HANDLER_NAME", "").strip() or None
         if self.auth_handler_name:
             logger.info(f"🔐 Using auth handler: {self.auth_handler_name}")
         else:
@@ -136,7 +136,13 @@ class GenericAgentHost:
 
         # Register handlers
         self.agent_app.conversation_update("membersAdded", **handler_config)(help_handler)
-        self.agent_app.message("/help", **handler_config)(help_handler)
+        self.agent_app.add_route(
+            lambda context: (
+                context.activity.type == "message"
+                and (context.activity.text or "").strip() == "/help"
+            ),
+            help_handler, rank=RouteRank.FIRST + 1, **handler_config,
+        )
 
         # Handle agent install / uninstall events (agentInstanceCreated / InstallationUpdate)
         @self.agent_app.activity("installationUpdate")
@@ -173,10 +179,6 @@ class GenericAgentHost:
 
                 # Skip empty messages
                 if not user_message.strip():
-                    return
-
-                # Skip messages that are handled by other decorators (like /help)
-                if user_message.strip() == "/help":
                     return
 
                 # Multiple messages: send an immediate ack before the LLM work begins.
@@ -221,9 +223,8 @@ class GenericAgentHost:
                         pass  # Expected: task is cancelled when LLM processing completes.
 
             except Exception as e:
-                error_msg = f"Sorry, I encountered an error: {str(e)}"
                 logger.error(f"❌ Error processing message: {e}")
-                await context.send_activity(error_msg)
+                await context.send_activity("Sorry, I couldn't process your message. Please try again.")
 
         # Register notification handler
         # Shared notification handler logic
@@ -245,35 +246,50 @@ class GenericAgentHost:
 
             except Exception as e:
                 logger.error(f"❌ Notification error: {e}")
-                await context.send_activity(
-                    f"Sorry, I encountered an error processing the notification: {str(e)}"
+        
+        def notification_selector(context: TurnContext) -> bool:
+            activity = context.activity
+            channel = getattr(activity.channel_id, "channel", activity.channel_id)
+            if channel not in ("agents", "msteams") or activity.type not in (
+                "message", "event",
+            ):
+                return False
+            # The SDK wildcard selector accepts every activity on the channel.
+            # Claim recognized notification envelopes even when malformed, so
+            # untrusted email/comment content cannot fall through to tool-enabled chat.
+            return activity.name == NotificationTypes.AGENT_LIFECYCLE or any(
+                (entity.type or "").lower() in (
+                    NotificationTypes.EMAIL_NOTIFICATION.lower(),
+                    NotificationTypes.WPX_COMMENT.lower(),
                 )
-        
-        # Register for 'agents' channel (production - Outlook, Teams notifications)
-        @self.agent_notification.on_agent_notification(
-            channel_id=ChannelId(channel="agents", sub_channel="*"),
-            **handler_config,
+                for entity in (activity.entities or [])
+            )
+
+        async def on_notification(context: TurnContext, state: TurnState):
+            try:
+                for entity in context.activity.entities or []:
+                    model = {
+                        NotificationTypes.EMAIL_NOTIFICATION.lower(): EmailReference,
+                        NotificationTypes.WPX_COMMENT.lower(): WpxComment,
+                    }.get((entity.type or "").lower())
+                    if model:
+                        model.model_validate(getattr(entity, "additional_properties", entity))
+                notification = AgentNotificationActivity(context.activity)
+            except (ValueError, TypeError):
+                logger.warning("Dropping malformed notification payload")
+                return
+            if notification.notification_type not in (
+                NotificationTypes.EMAIL_NOTIFICATION, NotificationTypes.WPX_COMMENT,
+                NotificationTypes.AGENT_LIFECYCLE,
+            ):
+                logger.warning("Dropping unrecognized notification payload")
+                return
+            await handle_notification_common(context, state, notification)
+
+        self.agent_app.add_route(
+            notification_selector, on_notification,
+            rank=RouteRank.FIRST, **handler_config,
         )
-        async def on_notification_agents(
-            context: TurnContext,
-            state: TurnState,
-            notification_activity: AgentNotificationActivity,
-        ):
-            """Handle notifications from 'agents' channel (production)"""
-            await handle_notification_common(context, state, notification_activity)
-        
-        # Register for 'msteams' channel (testing - Agents Playground)
-        @self.agent_notification.on_agent_notification(
-            channel_id=ChannelId(channel="msteams", sub_channel="*"),
-            **handler_config,
-        )
-        async def on_notification_msteams(
-            context: TurnContext,
-            state: TurnState,
-            notification_activity: AgentNotificationActivity,
-        ):
-            """Handle notifications from 'msteams' channel (testing)"""
-            await handle_notification_common(context, state, notification_activity)
         
         logger.info("✅ Notification handlers registered for 'agents' and 'msteams' channels")
 
@@ -341,7 +357,15 @@ class GenericAgentHost:
             return None
 
         # Setup observability token if available
-        if EXPORT_ENABLED and tenant_id and agent_id:
+        identity = context.identity
+        authenticated = isinstance(identity, ClaimsIdentity) and getattr(
+            identity, "is_authenticated",
+            bool(getattr(identity, "security_token", None) and identity.claims),
+        )
+        if (
+            EXPORT_ENABLED and tenant_id and agent_id
+            and authenticated
+        ):
             await self._setup_observability_token(context, tenant_id, agent_id)
 
         return tenant_id, agent_id
@@ -382,34 +406,62 @@ class GenericAgentHost:
 
     def create_auth_configuration(self) -> AgentAuthConfiguration | None:
         """Create authentication configuration based on available environment variables."""
-        # When no auth handler is configured (AUTH_HANDLER_NAME is empty),
-        # skip JWT middleware for Playground / local dev mode.
-        # Service-connection credentials stay in .env so the SDK can still use them.
         if not self.auth_handler_name:
+            self._require_development()
             logger.info("🔓 No AUTH_HANDLER_NAME set — skipping JWT auth (Playground mode)")
             return None
 
-        # Read from the CONNECTIONS service-connection settings (canonical source)
-        # to avoid duplicating CLIENT_ID / TENANT_ID / CLIENT_SECRET.
-        client_id = environ.get("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID")
-        tenant_id = environ.get("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID")
-        client_secret = environ.get("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTSECRET")
+        # Reuse the SDK-parsed connection, including issuer policy, authority and
+        # non-secret credential settings supported by the installed SDK.
+        config = self.connection_manager.get_default_connection_configuration()
+        self._validate_auth_configuration(config)
+        return config
 
-        if not all(value and value.strip() for value in (client_id, tenant_id, client_secret)):
+    @staticmethod
+    def _validate_auth_configuration(config):
+        if not config or not all(
+            isinstance(value, str) and value.strip()
+            for value in (getattr(config, "CLIENT_ID", None), getattr(config, "TENANT_ID", None))
+        ):
             raise ValueError(
-                "AUTH_HANDLER_NAME requires service connection CLIENTID, TENANTID, and CLIENTSECRET"
+                "AUTH_HANDLER_NAME requires service connection CLIENTID and TENANTID"
             )
-        return AgentAuthConfiguration(
-            client_id=client_id,
-            tenant_id=tenant_id,
-            client_secret=client_secret,
-            scopes=["https://api.botframework.com/.default"],
-        )
+        auth_type = getattr(config.AUTH_TYPE, "value", config.AUTH_TYPE)
+        required = {
+            "clientsecret": ("CLIENT_SECRET",),
+            "certificate": (
+                ("CERT_PFX_FILE",) if hasattr(config, "CERT_PFX_FILE")
+                else ("CERT_PEM_FILE", "CERT_KEY_FILE")
+            ),
+            "workloadidentity": ("FEDERATED_TOKEN_FILE",),
+            "federatedcredentials": ("FEDERATED_CLIENT_ID",),
+        }.get(str(auth_type).lower(), ())
+        for field in required:
+            value = getattr(config, field, None)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"{auth_type} authentication requires service connection {field}"
+                )
+
+    @staticmethod
+    def _require_development():
+        if os.getenv("ENVIRONMENT", "").strip().lower() != "development":
+            raise ValueError(
+                "Anonymous hosting requires explicit ENVIRONMENT=Development; "
+                "production requires AUTH_HANDLER_NAME and service connection authentication"
+            )
 
     def start_server(self, auth_configuration: AgentAuthConfiguration | None = None):
         """Start the server using Microsoft Agents SDK"""
         if self.auth_handler_name and auth_configuration is None:
             raise ValueError("Authenticated hosting requires a valid authentication configuration")
+        if (
+            not self.auth_handler_name or auth_configuration is None
+            or getattr(auth_configuration, "ANONYMOUS_ALLOWED", False)
+        ):
+            self._require_development()
+        if auth_configuration is not None:
+            self._validate_auth_configuration(auth_configuration)
 
         async def entry_point(req: Request) -> Response:
             agent: AgentApplication = req.app["agent_app"]
@@ -448,13 +500,10 @@ class GenericAgentHost:
         @web_middleware
         async def anonymous_claims(request, handler):
             if not auth_configuration:
-                request["claims_identity"] = ClaimsIdentity(
-                    {
-                        AuthenticationConstants.AUDIENCE_CLAIM: "anonymous",
-                        AuthenticationConstants.APP_ID_CLAIM: "anonymous-app",
-                    },
-                    False,
-                    "Anonymous",
+                request["claims_identity"] = (
+                    ClaimsIdentity({}, authentication_type="Anonymous")
+                    if hasattr(ClaimsIdentity, "allow_anonymous")
+                    else ClaimsIdentity({}, False, "Anonymous")
                 )
             return await handler(request)
 

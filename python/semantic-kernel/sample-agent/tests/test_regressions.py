@@ -142,7 +142,7 @@ runpy.run_path({str(entrypoint)!r}, run_name="__main__")
 class HostingRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def test_host_pipeline_passes_context_to_next_handler(self):
         from host_agent_server import GenericAgentHost
-        with patch.dict(os.environ, {"AUTH_HANDLER_NAME": ""}), patch(
+        with patch.dict(os.environ, {"AUTH_HANDLER_NAME": "", "ENVIRONMENT": "Development"}), patch(
             "host_agent_server.agents_sdk_config",
             {"CONNECTIONS": {"SERVICE_CONNECTION": {"SETTINGS": {
                 "CLIENTID": "11111111-1111-4111-8111-111111111111",
@@ -444,7 +444,9 @@ class SpanTests(unittest.IsolatedAsyncioTestCase):
             from_property=ChannelAccount(id="channel-user", aad_object_id=caller_id),
             conversation=ConversationAccount(id="conversation", tenant_id=tenant_id),
         ))
-        with patch("agent.ChatCompletionAgent", FakeChatAgent), patch.dict(
+        with patch("agent.ChatCompletionAgent", FakeChatAgent), patch(
+            "agent.are_sensitive_events_enabled", return_value=True,
+        ), patch.dict(
             os.environ, {"AGENT_BLUEPRINT_ID": blueprint_id, "AGENT_NAME": "Semantic-Kernel"}
         ):
             result = await agent.process_user_message("hello", None, context)

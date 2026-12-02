@@ -30,6 +30,9 @@ dependencies = [
 ]
 requires-python = ">=3.11"
 
+[project.optional-dependencies]
+test = ["hatchling"]
+
 # Package index configuration
 # PyPI is the default/primary source, local packages are fallback
 [[tool.uv.index]]
@@ -42,9 +45,34 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["."]
+only-include = [
+    "agent.py",
+    "agent_interface.py",
+    "host_agent_server.py",
+    "local_authentication_options.py",
+    "mcp_tool_registration_service.py",
+    "observability_config.py",
+    "start_with_generic_host.py",
+    "turn_context_utils.py",
+    "observability/__init__.py",
+    "observability/app_token_resolver.py",
+    "ToolingManifest.json",
+]
 
-# Allow pre-release versions for Microsoft Agent 365 SDK packages
-# This ensures we always get the latest features and fixes
-[tool.uv]
-prerelease = "allow"
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "agent.py",
+    "agent_interface.py",
+    "host_agent_server.py",
+    "local_authentication_options.py",
+    "mcp_tool_registration_service.py",
+    "observability_config.py",
+    "start_with_generic_host.py",
+    "turn_context_utils.py",
+    "observability/__init__.py",
+    "observability/app_token_resolver.py",
+    "ToolingManifest.json",
+    "pyproject.toml",
+    "README.md",
+    ".env.template",
+]

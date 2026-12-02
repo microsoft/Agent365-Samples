@@ -14,7 +14,9 @@ import asyncio
 import logging
 import uuid
 import os
+from ipaddress import ip_address
 from typing import Dict, List, Optional
+from urllib.parse import urlsplit
 
 from microsoft_agents.hosting.core import Authorization, TurnContext
 
@@ -30,6 +32,27 @@ from microsoft_agents_a365.tooling.utils.utility import (
 )
 
 
+def _is_explicit_development() -> bool:
+    environment = next(
+        (os.environ[key] for key in (
+            "PYTHON_ENVIRONMENT", "ENVIRONMENT", "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT"
+        ) if os.environ.get(key)),
+        "Production",
+    )
+    return environment.lower() == "development"
+
+
+class _DiscoveryConfigurationService(McpToolServerConfigurationService):
+    def _is_development_scenario(self) -> bool:
+        # The SDK defaults to Development; this hosted sample must fail closed.
+        return _is_explicit_development()
+
+    async def _attach_per_audience_tokens(self, servers, acquire):
+        # Discovery and authentication are separate: the selected turn auth mode
+        # below must win over the SDK's Development process-wide token acquirer.
+        return servers
+
+
 class McpToolRegistrationService:
     """
     Service for managing MCP tools and servers for Semantic Kernel agents.
@@ -43,12 +66,13 @@ class McpToolRegistrationService:
 
     def __init__(self, logger: Optional[logging.Logger] = None) -> None:
         self._logger = logger or logging.getLogger(self.__class__.__name__)
-        self._config_service = McpToolServerConfigurationService(logger=self._logger)
+        self._config_service = _DiscoveryConfigurationService(logger=self._logger)
         self._server_configs: list = []
         self._mcp_plugins: list = []  # Track connected plugins for cleanup
         self._auth_token: Optional[str] = None
         self._headers: Dict[str, str] = {}
         self._server_headers: dict[str, dict[str, str]] = {}
+        self._manual_sessions: list[tuple[str, dict[str, str]]] = []
 
     # ------------------------------------------------------------------
     # Discovery
@@ -64,12 +88,22 @@ class McpToolRegistrationService:
         """
         Discover MCP servers via the SDK and prepare authentication headers.
 
+        Gateway responses (including an empty list) are authoritative outside
+        explicit Development. A selected auth handler always exchanges each
+        server's audience token; process-wide static tokens are Development-only.
+
         Args:
             auth: Authorization handler for token exchange.
             auth_handler_name: Name of the authorization handler.
             context: Turn context for the current operation.
-            auth_token: Optional pre-configured authentication token.
+            auth_token: Optional gateway token, or Development static token.
         """
+        self._server_configs = []
+        self._server_headers = {}
+        is_development = _is_explicit_development()
+        if not auth_handler_name and not is_development:
+            raise ValueError("MCP servers require an authorization handler outside Development")
+
         # --- Authenticate ------------------------------------------------
         if auth_token is None or auth_token.strip() == "":
             if not auth_handler_name:
@@ -93,7 +127,6 @@ class McpToolRegistrationService:
         options = ToolOptions(orchestrator_name=self._orchestrator_name)
 
         self._logger.info("Listing MCP tool servers for agent %s", agentic_app_id)
-        discovery_error = None
         try:
             server_configs = await self._config_service.list_tool_servers(
                 agentic_app_id=agentic_app_id,
@@ -103,16 +136,15 @@ class McpToolRegistrationService:
                 auth_handler_name=auth_handler_name,
                 turn_context=context,
             )
-        except Exception as e:
-            self._logger.warning("SDK server discovery failed: %s", e)
-            discovery_error = e
-            server_configs = []
+        except Exception:
+            if not is_development:
+                raise
+            self._logger.warning("Development SDK discovery failed; using local manifest")
+            server_configs = self._config_service._load_servers_from_manifest()
 
-        if not server_configs:
+        if not server_configs and is_development:
             self._logger.info("Falling back to ToolingManifest.json for server discovery")
             server_configs = self._config_service._load_servers_from_manifest()
-        if not server_configs and discovery_error is not None:
-            raise RuntimeError("MCP discovery failed and no manifest servers are available") from discovery_error
 
         self._server_configs = server_configs
         self._logger.info("Loaded %d MCP server configurations", len(server_configs))
@@ -129,18 +161,19 @@ class McpToolRegistrationService:
         for config in server_configs:
             name = config.mcp_server_name or config.mcp_server_unique_name
             headers = dict(getattr(config, "headers", None) or {})
-            if not any(key.lower() == "authorization" for key in headers):
-                if auth_handler_name:
-                    result = await auth.exchange_token(
-                        context, [resolve_token_scope_for_server(config)], auth_handler_name,
-                    )
-                    if not result or not result.token:
-                        raise RuntimeError(f"No audience-specific token for MCP server '{name}'")
-                    token = result.token
-                elif os.getenv("ENVIRONMENT", "Production").lower() == "development":
-                    token = os.getenv(f"BEARER_TOKEN_{name.upper()}") or auth_token
-                else:
-                    raise ValueError("MCP servers require an authorization handler outside Development")
+            if auth_handler_name:
+                result = await auth.exchange_token(
+                    context, [resolve_token_scope_for_server(config)], auth_handler_name,
+                )
+                if not result or not result.token:
+                    raise RuntimeError(f"No audience-specific token for MCP server '{name}'")
+                headers = {key: value for key, value in headers.items() if key.lower() != "authorization"}
+                headers["Authorization"] = f"Bearer {result.token}"
+            else:
+                token = os.getenv(f"BEARER_TOKEN_{name.upper()}") or auth_token
+                headers = {key: value for key, value in headers.items() if key.lower() != "authorization"}
+                if token.lower().startswith("bearer "):
+                    token = token[7:]
                 headers["Authorization"] = f"Bearer {token}"
             if not any(key.lower() == "user-agent" for key in headers):
                 headers[Constants.Headers.USER_AGENT] = self._headers[Constants.Headers.USER_AGENT]
@@ -173,6 +206,7 @@ class McpToolRegistrationService:
             server_url = config.url
 
             headers = self._server_headers[server_name]
+            self._validate_transport(server_url)
             try:
                 # Use Semantic Kernel's MCP plugin loading
                 # SK Python supports adding MCP servers as plugins
@@ -184,15 +218,15 @@ class McpToolRegistrationService:
                 # Must connect before tools are available
                 self._mcp_plugins.append(plugin)
                 await plugin.connect()
-                if not plugin.functions:
+                kernel_plugin = kernel.add_plugin(plugin, plugin_name=server_name)
+                if not kernel_plugin.functions:
                     raise RuntimeError(f"MCP server '{server_name}' returned no tools")
-                kernel.add_plugin(plugin, plugin_name=server_name)
                 registered += 1
                 self._logger.info(
                     "Registered MCP server '%s' at %s as SK plugin (%d tools loaded)",
                     server_name,
                     server_url,
-                    len(plugin.functions) if hasattr(plugin, 'functions') else 0,
+                    len(kernel_plugin.functions),
                 )
             except ImportError:
                 self._logger.warning(
@@ -215,6 +249,7 @@ class McpToolRegistrationService:
 
     @staticmethod
     def _create_plugin(**kwargs):
+        McpToolRegistrationService._validate_transport(kwargs["url"])
         from semantic_kernel.connectors.mcp import MCPStreamableHttpPlugin
 
         class TurnPlugin(MCPStreamableHttpPlugin):
@@ -245,6 +280,22 @@ class McpToolRegistrationService:
 
         return TurnPlugin(**kwargs)
 
+    @staticmethod
+    def _validate_transport(server_url: str) -> None:
+        parsed = urlsplit(server_url)
+        hostname = parsed.hostname
+        if not hostname or parsed.username is not None or parsed.password is not None:
+            raise ValueError("MCP endpoint must be an absolute URL without embedded credentials")
+        if parsed.scheme == "https":
+            return
+        is_loopback = hostname.lower() == "localhost"
+        try:
+            is_loopback = is_loopback or ip_address(hostname).is_loopback
+        except ValueError:
+            pass
+        if parsed.scheme != "http" or not is_loopback:
+            raise ValueError("Remote MCP endpoints require HTTPS before sending credentials")
+
     async def _register_mcp_tools_manually(
         self, kernel, server_name: str, server_url: str, headers: dict[str, str]
     ) -> bool:
@@ -262,8 +313,20 @@ class McpToolRegistrationService:
         import httpx
         from semantic_kernel.functions import KernelFunction, KernelPlugin
 
+        self._validate_transport(server_url)
         headers = dict(headers)
         headers["Accept"] = "application/json, text/event-stream"
+        session_id = None
+
+        def remember_session(response):
+            nonlocal session_id
+            received_id = response.headers.get("mcp-session-id")
+            if received_id and session_id is None:
+                session_id = received_id
+                session_headers = dict(headers)
+                session_headers["mcp-session-id"] = session_id
+                self._manual_sessions.append((server_url, session_headers))
+
         try:
             # Initialize MCP session
             async with httpx.AsyncClient(timeout=30.0) as client:
@@ -281,8 +344,9 @@ class McpToolRegistrationService:
                             },
                     },
                     headers,
+                    on_response=remember_session,
                 )
-                session_id = init_response.headers.get("mcp-session-id")
+                remember_session(init_response)
 
                 headers_with_session = dict(headers)
                 if session_id:
@@ -299,15 +363,22 @@ class McpToolRegistrationService:
                 )
                 notification_response.raise_for_status()
 
-                # List tools
-                _, tools_data = await self._send_mcp_request(
-                    client,
-                    server_url,
-                    "tools/list",
-                    {},
-                    headers_with_session,
-                )
-                tools = tools_data.get("result", {}).get("tools", [])
+                tools = []
+                params = {}
+                seen_cursors = set()
+                while True:
+                    _, tools_data = await self._send_mcp_request(
+                        client, server_url, "tools/list", params, headers_with_session,
+                    )
+                    result = tools_data["result"]
+                    tools.extend(result.get("tools", []))
+                    cursor = result.get("nextCursor")
+                    if cursor is None:
+                        break
+                    if not isinstance(cursor, str) or cursor in seen_cursors:
+                        raise RuntimeError(f"MCP tools/list returned an invalid or repeated cursor for '{server_name}'")
+                    seen_cursors.add(cursor)
+                    params = {"cursor": cursor}
 
                 self._logger.info(
                     "Discovered %d tools from MCP server '%s'", len(tools), server_name
@@ -352,12 +423,13 @@ class McpToolRegistrationService:
             raise
 
     @staticmethod
-    async def _send_mcp_request(client, server_url, method, params, headers):
+    async def _send_mcp_request(client, server_url, method, params, headers, *, on_response=None):
+        McpToolRegistrationService._validate_transport(server_url)
         request_id = str(uuid.uuid4())
         headers = {key: value for key, value in headers.items() if key.lower() != "accept"}
         headers["Accept"] = "application/json, text/event-stream"
-        response = await client.post(
-            server_url,
+        async with client.stream(
+            "POST", server_url,
             json={
                 "jsonrpc": "2.0",
                 "id": request_id,
@@ -365,25 +437,27 @@ class McpToolRegistrationService:
                 "params": params,
             },
             headers=headers,
-        )
-        response.raise_for_status()
-        if response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "text/event-stream":
-            payload = None
-            data_lines = []
-            # SSE messages can contain multiple data lines and non-response events.
-            for line in [*response.text.splitlines(), ""]:
-                if not line:
-                    if data_lines:
-                        event = json.loads("\n".join(data_lines))
-                        if isinstance(event, dict) and event.get("id") == request_id:
-                            payload = event
-                            break
-                        data_lines = []
-                elif line.startswith("data:"):
-                    value = line[5:]
-                    data_lines.append(value[1:] if value.startswith(" ") else value)
-        else:
-            payload = response.json()
+        ) as response:
+            if on_response:
+                on_response(response)
+            response.raise_for_status()
+            if response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "text/event-stream":
+                payload = None
+                data_lines = []
+                async for line in McpToolRegistrationService._iter_sse_lines(response):
+                    if not line:
+                        if data_lines:
+                            event = json.loads("\n".join(data_lines))
+                            if isinstance(event, dict) and event.get("id") == request_id:
+                                payload = event
+                                break
+                            data_lines = []
+                    elif line.startswith("data:"):
+                        value = line[5:]
+                        data_lines.append(value[1:] if value.startswith(" ") else value)
+            else:
+                await response.aread()
+                payload = response.json()
         if not isinstance(payload, dict) or payload.get("id") != request_id:
             raise RuntimeError(f"MCP {method} returned an invalid response ID")
         if "error" in payload:
@@ -392,6 +466,29 @@ class McpToolRegistrationService:
         if not isinstance(payload.get("result"), dict):
             raise RuntimeError(f"MCP {method} returned no result object")
         return response, payload
+
+    @staticmethod
+    async def _iter_sse_lines(response):
+        # httpx.aiter_lines()/str.splitlines() also split U+2028/U+2029,
+        # which are valid JSON string content, not SSE line delimiters.
+        characters = []
+        skip_lf = False
+        async for chunk in response.aiter_text():
+            for character in chunk:
+                if skip_lf:
+                    skip_lf = False
+                    if character == "\n":
+                        continue
+                if character in "\r\n":
+                    line = "".join(characters)
+                    characters.clear()
+                    skip_lf = character == "\r"
+                    yield line
+                else:
+                    characters.append(character)
+        if characters:
+            yield "".join(characters)
+        yield ""
 
     def _create_mcp_tool_function(
         self,
@@ -507,6 +604,19 @@ class McpToolRegistrationService:
             except Exception as e:
                 self._logger.warning("Error closing MCP plugin: %s", e)
         self._mcp_plugins = []
+        sessions = getattr(self, "_manual_sessions", [])
+        self._manual_sessions = []
+        if sessions:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                for server_url, headers in sessions:
+                    try:
+                        self._validate_transport(server_url)
+                        response = await client.delete(server_url, headers=headers)
+                        response.raise_for_status()
+                    except Exception as e:
+                        self._logger.warning("Error terminating MCP session: %s", e)
         self._server_configs = []
         self._auth_token = None
         self._headers = {}

@@ -69,8 +69,11 @@ def extract_turn_context_details(context: TurnContext) -> TurnContextDetails:
 
     # Extract agent details from recipient (ChannelAccount)
     tenant_id = (
-        getattr(activity.conversation, "tenant_id", None)
-        or getattr(recipient, "tenant_id", None)
+        activity.get_agentic_tenant_id()
+        if getattr(activity, "is_agentic_request", lambda: False)() else None
+    ) or (
+        getattr(recipient, "tenant_id", None)
+        or getattr(activity.conversation, "tenant_id", None)
         or os.getenv("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID")
     )
     # Use get_agentic_instance_id() (recipient.agentic_app_id) for agent_id

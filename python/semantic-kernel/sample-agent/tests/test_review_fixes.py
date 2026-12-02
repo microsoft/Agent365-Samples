@@ -31,6 +31,11 @@ class ProductionAuthTests(unittest.TestCase):
     def test_only_explicit_playground_mode_can_be_anonymous(self):
         host = GenericAgentHost.__new__(GenericAgentHost)
         host.auth_handler_name = "AGENTIC"
+        host.connection_manager = SimpleNamespace(
+            get_default_connection_configuration=lambda: SimpleNamespace(
+                CLIENT_ID="", TENANT_ID="", CLIENT_SECRET="",
+            ),
+        )
         with patch.dict(os.environ, {
             "CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID": "",
             "CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID": "",
@@ -42,21 +47,27 @@ class ProductionAuthTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "valid authentication"):
             host.start_server()
         host.auth_handler_name = None
-        self.assertIsNone(host.create_auth_configuration())
+        with patch.dict(os.environ, {"ENVIRONMENT": "Development"}):
+            self.assertIsNone(host.create_auth_configuration())
 
-    def test_invalid_auth_constructor_does_not_fall_back(self):
+    def test_invalid_parsed_auth_configuration_does_not_fall_back(self):
         host = GenericAgentHost.__new__(GenericAgentHost)
         host.auth_handler_name = "AGENTIC"
+        host.connection_manager = SimpleNamespace(
+            get_default_connection_configuration=Mock(side_effect=ValueError("invalid auth")),
+        )
         with patch.dict(os.environ, {
             "CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID": "synthetic",
             "CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID": "synthetic",
             "CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTSECRET": "synthetic",
-        }), patch("host_agent_server.AgentAuthConfiguration", side_effect=ValueError("invalid auth")):
+        }):
             with self.assertRaisesRegex(ValueError, "invalid auth"):
                 host.create_auth_configuration()
 
     def test_shared_resources_close_in_cleanup_not_shutdown(self):
-        with patch.dict(os.environ, {"AUTH_HANDLER_NAME": "", "PORT": "0"}), patch(
+        with patch.dict(os.environ, {
+            "AUTH_HANDLER_NAME": "", "PORT": "0", "ENVIRONMENT": "Development",
+        }), patch(
             "host_agent_server.agents_sdk_config",
             {"CONNECTIONS": {"SERVICE_CONNECTION": {"SETTINGS": {
                 "CLIENTID": "11111111-1111-4111-8111-111111111111",
@@ -81,16 +92,19 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
         service._server_headers = {}
         service._headers = {}
         service._mcp_plugins = []
+        service._manual_sessions = []
         return service
 
     async def test_sdk_context_and_per_server_header_are_preserved(self):
         service = self.service()
         config = SimpleNamespace(
             mcp_server_name="mail", url="https://example.invalid",
+            audience="synthetic-audience", scope="Tools.ListInvoke.All",
             headers={"Authorization": "Bearer audience-specific", "Custom": "value"},
         )
         service._config_service = SimpleNamespace(list_tool_servers=AsyncMock(return_value=[config]))
-        auth, context = SimpleNamespace(exchange_token=AsyncMock()), object()
+        auth = SimpleNamespace(exchange_token=AsyncMock(return_value=SimpleNamespace(token="fresh-audience")))
+        context = object()
         with patch("mcp_tool_registration_service.Utility.resolve_agent_identity", return_value="instance"):
             await service.discover_servers(auth, "AGENTIC", context, "gateway-token")
         args = service._config_service.list_tool_servers.await_args.kwargs
@@ -99,11 +113,13 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args["auth_handler_name"], "AGENTIC")
         plugin = SimpleNamespace(connect=AsyncMock(), close=AsyncMock(), functions={"tool": object()})
         with patch.object(service, "_create_plugin", return_value=plugin) as constructor:
-            kernel = SimpleNamespace(add_plugin=lambda *a, **k: None)
+            kernel = SimpleNamespace(add_plugin=lambda *a, **k: SimpleNamespace(functions={"tool": object()}))
             await service.add_tools_to_kernel(kernel)
-        self.assertEqual(constructor.call_args.kwargs["headers"]["Authorization"], "Bearer audience-specific")
+        self.assertEqual(constructor.call_args.kwargs["headers"]["Authorization"], "Bearer fresh-audience")
         self.assertEqual(constructor.call_args.kwargs["headers"]["Custom"], "value")
-        auth.exchange_token.assert_not_awaited()
+        auth.exchange_token.assert_awaited_once_with(
+            context, ["synthetic-audience/Tools.ListInvoke.All"], "AGENTIC",
+        )
         await service.cleanup()
 
     async def test_cancel_during_real_sk_tool_loading_joins_connection_task(self):
@@ -143,7 +159,9 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
         )
         auth = SimpleNamespace(exchange_token=AsyncMock(return_value=SimpleNamespace(token="v2-token")))
         context = object()
-        with patch("mcp_tool_registration_service.Utility.resolve_agent_identity", return_value="instance"):
+        with patch("mcp_tool_registration_service.Utility.resolve_agent_identity", return_value="instance"), patch.dict(
+            os.environ, {"ENVIRONMENT": "Development"},
+        ):
             await service.discover_servers(auth, "AGENTIC", context, "gateway-token")
         auth.exchange_token.assert_awaited_once_with(
             context, ["v2-audience/Tools.ListInvoke.All"], "AGENTIC",
@@ -385,7 +403,7 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
 
 
 class NotificationAndHistoryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_overlapping_turn_usage_is_local_even_when_shared_history_shrinks(self):
+    async def test_overlapping_turns_serialize_and_keep_usage_local(self):
         from openai import AsyncOpenAI
         from semantic_kernel.connectors.ai.open_ai import OpenAIChatCompletion
         from opentelemetry import trace
@@ -437,8 +455,9 @@ class NotificationAndHistoryTests(unittest.IsolatedAsyncioTestCase):
                     first = asyncio.create_task(agent.process_user_message("first prompt", None, context))
                     try:
                         await asyncio.wait_for(first_started.wait(), 5)
-                        second_reply = await agent.process_user_message("second prompt", None, context)
-                        self.assertEqual(second_reply, "reply to second prompt")
+                        second = asyncio.create_task(agent.process_user_message("second prompt", None, context))
+                        await asyncio.sleep(0.02)
+                        self.assertFalse(second.done())
                         if shrink:
                             for history in agent._chat_histories.values():
                                 history.messages.clear()
@@ -446,6 +465,13 @@ class NotificationAndHistoryTests(unittest.IsolatedAsyncioTestCase):
                         release_first.set()
                         first_reply = await asyncio.wait_for(first, 5)
                     self.assertEqual(first_reply, "reply to first prompt")
+                    self.assertEqual(await asyncio.wait_for(second, 5), "reply to second prompt")
+                    if not shrink:
+                        history, = agent._chat_histories.values()
+                        self.assertEqual([m.content for m in history.messages], [
+                            "first prompt", "reply to first prompt",
+                            "second prompt", "reply to second prompt",
+                        ])
                 chats = [
                     span for span in exporter.get_finished_spans()
                     if span.attributes.get("gen_ai.operation.name") == "chat"

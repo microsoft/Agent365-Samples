@@ -10,11 +10,11 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 - **Semantic Kernel ChatCompletionAgent** with automatic function calling
 - **Dual LLM support**: Azure OpenAI _or_ OpenAI via API key — configurable via environment variable
-- **MCP (Model Context Protocol)** tool integration — auto-discovered Mail/Calendar tools
+- **MCP (Model Context Protocol)** tool integration — Mail tools in the bundled manifest; additional servers require configuration and permissions
 - **Agent 365 Observability** — invoke, inference, tool, and output spans with token tracking
 - **Agentic Authentication** — delegated token exchange for Graph/MCP; app-only tokens for telemetry
 - **Notification handling** — email and Word comment notifications
-- **User identity** — personalized responses using `activity.from_property`
+- **User identity** — caller-scoped context using `activity.from_property`, without injecting display names into system instructions
 - **Conversation continuity** — identity-scoped, bounded chat history across turns
 - **Generic host pattern** — reusable hosting infrastructure compatible with Agents Playground
 
@@ -68,19 +68,35 @@ OPENAI_API_KEY=sk-your-key-here
 ```
 
 Before the first launch, configure authentication. For local Agents Playground
-testing, get a bearer token using the A365 CLI:
+testing with MCP, acquire **two outbound tokens for different resources** using
+the A365 CLI. Replace `<CLIENT_APP_ID>` with your existing development public-client
+application ID, configured for interactive sign-in with administrator-approved
+delegated permissions for both resources (not the hosting blueprint's client secret).
+`--app-id` avoids relying on an unset `clientAppId` in local A365 configuration.
+Check your installed version's options with `a365 develop get-token --help`.
+
+Gateway discovery token (the SDK gateway resource):
 
 ```bash
-a365 develop get-token -o raw
+a365 develop get-token --app-id <CLIENT_APP_ID> --resource-id ea9ffc3e-8a23-4a7d-836d-234d7c7565c1 --scopes ea9ffc3e-8a23-4a7d-836d-234d7c7565c1/.default -o raw
 ```
 
-Then set these values in `.env`:
+Mail V2 token (the bundled `mcp_MailTools` manifest's audience and scope):
+
+```bash
+a365 develop get-token --app-id <CLIENT_APP_ID> --resource-id 16b1878d-62c7-4009-aa25-68989d63bbad --scopes 16b1878d-62c7-4009-aa25-68989d63bbad/Tools.ListInvoke.All -o raw
+```
+
+Then set these values in `.env`. Do not reuse the gateway token for Mail V2;
+the tokens have different audiences. These are outbound MCP credentials, not
+inbound Playground authentication:
 
 ```env
 AUTH_HANDLER_NAME=
 USE_AGENTIC_AUTH=false
 ENVIRONMENT=Development
-BEARER_TOKEN=<paste token from above>
+BEARER_TOKEN=<gateway discovery token>
+BEARER_TOKEN_MCP_MAILTOOLS=<Mail V2 token>
 ENABLE_A365_OBSERVABILITY_EXPORTER=false
 ```
 
@@ -89,6 +105,10 @@ For authenticated hosting instead, retain `AUTH_HANDLER_NAME=AGENTIC` and
 `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID`, `CLIENTSECRET`, and `TENANTID`
 values with the blueprint credentials before launching. Incomplete authenticated
 configuration intentionally prevents startup; it does not fall back to anonymous hosting.
+Keep `ENVIRONMENT=Production` (the template default) for authenticated hosting.
+Static tokens and anonymous Playground hosting are Development-only. Leave
+`MCP_PLATFORM_ENDPOINT` commented out to use the SDK default; an empty value
+is not an endpoint.
 
 ### 3. Run the agent
 
@@ -151,7 +171,7 @@ User Message
 │  │ │ Azure AOAI │ │  │  ← or OpenAI (configurable)
 │  │ └────────────┘ │  │
 │  │ ┌────────────┐ │  │
-│  │ │ MCP Plugins│ │  │  ← Mail, Calendar tools via MCP protocol
+│  │ │ MCP Plugins│ │  │  ← Mail tools via MCP protocol by default
 │  │ └────────────┘ │  │
 │  └────────────────┘  │
 │  ┌────────────────┐  │
@@ -172,8 +192,9 @@ information — always available with no API calls or token acquisition:
 | `activity.from_property.aad_object_id` | Azure AD Object ID — use this to call Microsoft Graph     |
 
 At the start of each message turn, the sample logs only whether the caller object ID is
-available, without printing these identity values. It injects the display name into the
-LLM system instructions for personalized responses.
+available, without printing these identity values. System instructions refer to
+the caller statically as "the user"; caller-controlled display names are not
+interpolated into the system template.
 
 ## Handling Agent Install and Uninstall
 
@@ -240,11 +261,13 @@ finally:
 The agent processes notification activities from the `agents` and `msteams` channels:
 
 - **Email notifications**: Drafts a reply from untrusted email content with tools disabled; sender-authored instructions cannot authorize remote actions
-- **Word comment notifications**: Reads document context and responds to mentions
+- **Word comment notifications**: Responds using notification metadata/comment text only; does not fetch the document or its contents
 
 ## MCP Tooling Integration
 
-This sample supports MCP (Model Context Protocol) tools for extended capabilities like email, calendar, and other Microsoft 365 services.
+This sample uses MCP (Model Context Protocol) for Mail tools by default.
+Calendar and other Microsoft 365 services require adding their servers and
+granting their permissions; they are not included in the bundled manifest.
 
 ### MCP Configuration
 
@@ -269,8 +292,8 @@ MCP servers are configured in `ToolingManifest.json`:
 
 MCP tools require proper Azure authentication:
 
-- **Development**: Set `USE_AGENTIC_AUTH=false` with a valid `BEARER_TOKEN` for local testing
-- **Production**: Set `USE_AGENTIC_AUTH=true` — uses token exchange with proper scopes via the Microsoft 365 Agents SDK
+- **Development**: Set `ENVIRONMENT=Development` and `USE_AGENTIC_AUTH=false`; use `BEARER_TOKEN` for gateway discovery and `BEARER_TOKEN_MCP_MAILTOOLS` for Mail V2 (see Quick Start)
+- **Production**: Set `ENVIRONMENT=Production`, `AUTH_HANDLER_NAME=AGENTIC`, and `USE_AGENTIC_AUTH=true` — uses audience-specific token exchange via the Microsoft 365 Agents SDK, not static tokens
 
 MCP connections belong to a single turn, not the process. Each turn clones the
 kernel, discovers tools with the current authorization context, and closes its
@@ -284,12 +307,16 @@ optional `BEARER_TOKEN_<MCPSERVERNAME_UPPER>` overrides support per-server token
 ### Environment Variables for MCP
 
 ```env
-ENVIRONMENT=Development          # "Development" allows BEARER_TOKEN for MCP auth
+ENVIRONMENT=Development          # Explicit local-only static-token mode
 USE_AGENTIC_AUTH=false           # false = static bearer token, true = agentic token exchange
+BEARER_TOKEN=<gateway discovery token>
+BEARER_TOKEN_MCP_MAILTOOLS=<Mail V2 token>
 SKIP_TOOLING_ON_ERRORS=false     # Explicitly opt in only during Development
 ```
 
-> **Note**: MCP server discovery first attempts SDK-based discovery. If no servers are returned, the agent falls back to `ToolingManifest.json` regardless of `ENVIRONMENT`.
+> **Note**: MCP server discovery first attempts SDK-based discovery. Development
+> may fall back to `ToolingManifest.json`; Production treats discovery failures
+> or an empty result as authoritative and does not silently use the manifest.
 
 Connection and manual-registration failures propagate. Only Development with
 `SKIP_TOOLING_ON_ERRORS=true` may continue without tools; partially registered
@@ -313,9 +340,15 @@ Missing or invalid production credentials stop startup instead of silently enabl
 anonymous hosting. Shared clients and observability are closed in aiohttp's
 `on_cleanup`, after active requests drain. Typing-indicator failures are logged
 without turning a successfully delivered answer into an error.
+Agent processing and notification failures propagate as exceptions rather than
+returning diagnostic text as a successful response; failed notification processing
+must not cause an email reply containing an error.
 
 History is partitioned by tenant, agent, caller, conversation, and tool-enabled
-versus email-reply mode. The Semantic Kernel truncation reducer retains roughly
+versus email-reply mode. Channel-local caller fallback keys include the channel;
+turns without caller identifiers use ephemeral history instead of sharing a cache
+entry. A per-history asynchronous lock serializes invocation and reduction.
+The Semantic Kernel truncation reducer retains roughly
 20 recent messages (with a five-message threshold and safe tool-call/result
 boundaries); at most 100 histories are retained. The model-usage totals include
 intermediate tool-selection completions, not only the final assistant reply.
@@ -326,11 +359,17 @@ of shared history, so overlapping turns and history reduction cannot mix totals.
 
 The agent uses the Agent 365 Observability SDK for production monitoring:
 
-- **InvokeAgentScope**: Wraps the full user message processing
-- **InferenceScope**: Tracks LLM calls (model, tokens, finish reasons)
-- **execute_tool spans**: Semantic Kernel wraps actual MCP tool execution; a per-turn filter records arguments/results without creating duplicate spans
+- **InvokeAgentScope**: Wraps message processing, including MCP setup before the chat call
+- **InferenceScope**: Tracks LLM calls (model, tokens, actual provider finish reason when supplied; missing reasons are omitted)
+- **execute_tool spans**: Semantic Kernel wraps actual MCP tool execution without duplicate spans; arguments/results are recorded only when sensitive diagnostics are enabled
 - **BaggageBuilder**: Propagates tenant/agent context through all spans
 - **OutputScope**: Records the final response
+
+Tool argument/result capture follows Semantic Kernel's
+`are_sensitive_events_enabled()` gate:
+`SEMANTICKERNEL_EXPERIMENTAL_GENAI_ENABLE_OTEL_DIAGNOSTICS_SENSITIVE=true`
+opts in; the default is off. This gate does not change this sample's manual
+prompt/output capture, so telemetry can still contain sensitive message content.
 
 Manual inference scopes are used for this sample. Overlapping OpenAI/framework
 auto-instrumentation is disabled through the distro's supported instrumentation
@@ -404,11 +443,16 @@ identity, not the blueprint ID, when filtering activity reports.
 ### Regression checks
 
 ```bash
+pip install -e ".[test]"
 python -m unittest discover -s tests -v
 ```
 
 These checks use mocked authentication and HTTP responses; they do not call the LLM,
 change tenant permissions, or prove live telemetry delivery.
+The packaging check requires the build backend (`python -m pip install hatchling`).
+It builds wheel and source archives from a standalone copy with synthetic secret
+files and verifies the explicit distribution allowlists. Neither distribution
+includes local `.env` variants, generated A365 configuration, logs, or tests.
 They exercise the real Semantic Kernel/OpenAI integration, exporter HTTP serialization,
 console diagnostics, conversation history, and per-operation identity attributes.
 The required CI orchestrator runs this sample's unittest suite on Python 3.11/3.12
@@ -419,7 +463,7 @@ on both Windows and Ubuntu.
 | Issue                              | Solution                                                                                       |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `401 Unauthorized` in Playground | Set `AUTH_HANDLER_NAME=` (empty) and `USE_AGENTIC_AUTH=false`                              |
-| MCP tools not loading              | Ensure `BEARER_TOKEN` is set and not expired. Refresh with `a365 develop get-token -o raw` |
+| MCP tools not loading              | In Development, refresh both the gateway `BEARER_TOKEN` and audience-specific `BEARER_TOKEN_MCP_MAILTOOLS` using the Quick Start commands; in Production, verify agentic permissions |
 | Slow response during tool setup | Each turn opens fresh authenticated MCP sessions; check gateway/token/server latency |
 | `Import could not be resolved`   | Run `uv sync` or `pip install -e .` to install all dependencies                            |
 | Token exchange failures            | Verify `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__*` credentials are correct                |

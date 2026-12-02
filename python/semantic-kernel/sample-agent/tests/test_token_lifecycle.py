@@ -6,6 +6,7 @@
 import asyncio
 import base64
 import json
+import os
 import threading
 import time
 import unittest
@@ -400,15 +401,24 @@ class BoundedTransportTests(unittest.TestCase):
                 finally:
                     transport.close()
 
-    def test_service_fabric_transport_replacement_fails_closed(self):
+    def test_public_managed_identity_acquisition_uses_bounded_transport(self):
         transport = tokens._BoundedHttpClient()
         try:
-            with self.assertRaises(ValueError), patch.object(
-                requests.Session, "request", side_effect=AssertionError("Unexpected network")
-            ):
-                msal.managed_identity._create_service_fabric_http_client(
-                    transport, "https://offline.invalid", "0" * 40
+            with patch.dict(os.environ, {
+                "IDENTITY_ENDPOINT": "http://offline.invalid/identity",
+                "IDENTITY_HEADER": "synthetic-header",
+            }, clear=True), patch.object(
+                requests.Session, "request", side_effect=requests.Timeout
+            ) as request:
+                identity = msal.ManagedIdentityClient(
+                    msal.UserAssignedManagedIdentity(client_id="synthetic-client"),
+                    http_client=transport,
                 )
+                with self.assertRaises(requests.Timeout):
+                    identity.acquire_token_for_client(resource="api://AzureADTokenExchange")
+                request.assert_called_once()
+                self.assertEqual(request.call_args.kwargs["timeout"], tokens.HTTP_TIMEOUT_SECONDS)
+                self.assertFalse(request.call_args.kwargs["allow_redirects"])
         finally:
             transport.close()
 
