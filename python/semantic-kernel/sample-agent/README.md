@@ -67,6 +67,29 @@ OPENAI_MODEL_ID=gpt-4o
 OPENAI_API_KEY=sk-your-key-here
 ```
 
+Before the first launch, configure authentication. For local Agents Playground
+testing, get a bearer token using the A365 CLI:
+
+```bash
+a365 develop get-token -o raw
+```
+
+Then set these values in `.env`:
+
+```env
+AUTH_HANDLER_NAME=
+USE_AGENTIC_AUTH=false
+ENVIRONMENT=Development
+BEARER_TOKEN=<paste token from above>
+ENABLE_A365_OBSERVABILITY_EXPORTER=false
+```
+
+For authenticated hosting instead, retain `AUTH_HANDLER_NAME=AGENTIC` and
+`USE_AGENTIC_AUTH=true`, and populate all three
+`CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID`, `CLIENTSECRET`, and `TENANTID`
+values with the blueprint credentials before launching. Incomplete authenticated
+configuration intentionally prevents startup; it does not fall back to anonymous hosting.
+
 ### 3. Run the agent
 
 ```bash
@@ -83,22 +106,8 @@ The server starts on `http://localhost:3978/api/messages`.
 
 ### 4. Test with Agents Playground
 
-Get a bearer token using the A365 CLI:
-
-```bash
-a365 develop get-token -o raw
-```
-
-Then configure `.env` for Playground mode:
-
-```env
-AUTH_HANDLER_NAME=
-USE_AGENTIC_AUTH=false
-BEARER_TOKEN=<paste token from above>
-ENABLE_A365_OBSERVABILITY_EXPORTER=false
-```
-
-Restart the agent and connect the Agents Playground to `http://localhost:3978/api/messages`.
+Connect Agents Playground to `http://localhost:3978/api/messages` using the local
+authentication settings configured in step 2.
 
 For detailed setup and testing instructions, see [Configure Agent Testing](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/testing).
 
@@ -287,6 +296,8 @@ Connection and manual-registration failures propagate. Only Development with
 plugins are removed and their sessions closed. Production always fails the turn.
 Manual fallback exposes each MCP input schema's properties and required fields
 to Semantic Kernel rather than advertising a generic `kwargs` argument.
+It advertises both JSON and SSE response formats and uses the matching JSON-RPC
+envelope from either format for initialization, discovery, and tool invocation.
 
 ## Authentication
 

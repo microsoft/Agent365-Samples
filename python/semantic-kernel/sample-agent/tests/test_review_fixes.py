@@ -152,8 +152,9 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_manual_schema_is_visible_and_required_values_reach_http(self):
         service = self.service()
-        response = httpx.Response(200, json={"result": {"content": [{"type": "text", "text": "done"}]}})
-        service._send_mcp_request = AsyncMock(return_value=response)
+        service._send_mcp_request = AsyncMock(return_value=(
+            None, {"result": {"content": [{"type": "text", "text": "done"}]}},
+        ))
         fn = service._create_mcp_tool_function(
             "mail", "https://example.invalid", "session", "send", "Send synthetic message",
             {"type": "object", "properties": {
@@ -222,6 +223,98 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
                         expected = "synthetic RPC failure" if scenario == "rpc" else "returned no tools"
                         with self.assertRaisesRegex(RuntimeError, expected):
                             await service.add_tools_to_kernel(Kernel())
+
+    async def test_manual_fallback_registers_and_invokes_json_and_sse_tools(self):
+        client_type = httpx.AsyncClient
+        for content_type in ("application/json", "text/event-stream; charset=utf-8"):
+            with self.subTest(content_type=content_type):
+                methods = []
+
+                def respond(request):
+                    self.assertIn("application/json", request.headers["accept"])
+                    self.assertIn("text/event-stream", request.headers["accept"])
+                    self.assertEqual(request.headers["authorization"], "Bearer synthetic")
+                    payload = json.loads(request.content)
+                    method = payload["method"]
+                    methods.append(method)
+                    if method != "initialize":
+                        self.assertEqual(request.headers["mcp-session-id"], "synthetic-session")
+                    if method == "notifications/initialized":
+                        return httpx.Response(202)
+                    result = {}
+                    if method == "tools/list":
+                        result = {"tools": [{
+                            "name": "echo", "description": "Echo a synthetic value",
+                            "inputSchema": {"type": "object", "properties": {
+                                "text": {"type": "string"},
+                            }, "required": ["text"]},
+                        }]}
+                    elif method == "tools/call":
+                        self.assertEqual(payload["params"], {
+                            "name": "echo", "arguments": {"text": "synthetic"},
+                        })
+                        result = {"content": [{"type": "text", "text": "synthetic result"}]}
+                    envelope = {"jsonrpc": "2.0", "id": payload["id"], "result": result}
+                    headers = {"Content-Type": content_type, "mcp-session-id": "synthetic-session"}
+                    if content_type.startswith("text/event-stream"):
+                        notification = json.dumps({
+                            "jsonrpc": "2.0", "method": "notifications/progress", "params": {},
+                        })
+                        unrelated = json.dumps({"jsonrpc": "2.0", "id": "other", "result": {}})
+                        data = "\n".join(
+                            f"data: {line}" for line in json.dumps(envelope, indent=2).splitlines()
+                        )
+                        return httpx.Response(200, headers=headers, text=(
+                            f": keepalive\r\n\r\nevent: message\r\ndata: {notification}\r\n\r\n"
+                            f"data: {unrelated}\r\n\r\nevent: message\r\n{data}\r\n\r\n"
+                        ))
+                    return httpx.Response(200, headers=headers, json=envelope)
+
+                service = self.service()
+                service._server_configs = [
+                    SimpleNamespace(mcp_server_name="synthetic", url="https://example.invalid")
+                ]
+                service._server_headers = {"synthetic": {"Authorization": "Bearer synthetic"}}
+                service._create_plugin = Mock(side_effect=ImportError("optional connector unavailable"))
+                kernel = Kernel()
+                with patch("httpx.AsyncClient", side_effect=lambda **kwargs: client_type(
+                    transport=httpx.MockTransport(respond), **kwargs,
+                )):
+                    self.assertEqual(await service.add_tools_to_kernel(kernel), 1)
+                    result = await kernel.invoke(
+                        plugin_name="synthetic", function_name="echo",
+                        arguments=KernelArguments(text="synthetic"),
+                    )
+                self.assertEqual(str(result), "synthetic result")
+                self.assertEqual(methods, [
+                    "initialize", "notifications/initialized", "tools/list", "tools/call",
+                ])
+
+    async def test_sse_errors_and_missing_matching_envelopes_fail_explicitly(self):
+        for scenario in ("rpc", "wrong_id", "malformed"):
+            with self.subTest(scenario=scenario):
+                def respond(request):
+                    request_id = json.loads(request.content)["id"]
+                    if scenario == "malformed":
+                        text = "data: not json\n\n"
+                    else:
+                        envelope = {
+                            "jsonrpc": "2.0",
+                            "id": request_id if scenario == "rpc" else "other",
+                        }
+                        if scenario == "rpc":
+                            envelope["error"] = {"code": -32603, "message": "synthetic SSE error"}
+                        else:
+                            envelope["result"] = {}
+                        text = f"data: {json.dumps(envelope)}\n\n"
+                    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, text=text)
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+                    expected = json.JSONDecodeError if scenario == "malformed" else RuntimeError
+                    with self.assertRaises(expected):
+                        await McpToolRegistrationService._send_mcp_request(
+                            client, "https://example.invalid", "tools/list", {}, {},
+                        )
 
     async def test_per_turn_connections_are_fresh_even_for_same_caller(self):
         services = []

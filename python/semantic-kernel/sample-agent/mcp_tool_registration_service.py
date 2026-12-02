@@ -262,11 +262,13 @@ class McpToolRegistrationService:
         import httpx
         from semantic_kernel.functions import KernelFunction, KernelPlugin
 
+        headers = dict(headers)
+        headers["Accept"] = "application/json, text/event-stream"
         try:
             # Initialize MCP session
             async with httpx.AsyncClient(timeout=30.0) as client:
                 # Send initialize request
-                init_response = await self._send_mcp_request(
+                init_response, _ = await self._send_mcp_request(
                     client,
                     server_url,
                     "initialize",
@@ -298,14 +300,13 @@ class McpToolRegistrationService:
                 notification_response.raise_for_status()
 
                 # List tools
-                tools_response = await self._send_mcp_request(
+                _, tools_data = await self._send_mcp_request(
                     client,
                     server_url,
                     "tools/list",
                     {},
                     headers_with_session,
                 )
-                tools_data = tools_response.json()
                 tools = tools_data.get("result", {}).get("tools", [])
 
                 self._logger.info(
@@ -353,6 +354,8 @@ class McpToolRegistrationService:
     @staticmethod
     async def _send_mcp_request(client, server_url, method, params, headers):
         request_id = str(uuid.uuid4())
+        headers = {key: value for key, value in headers.items() if key.lower() != "accept"}
+        headers["Accept"] = "application/json, text/event-stream"
         response = await client.post(
             server_url,
             json={
@@ -364,7 +367,23 @@ class McpToolRegistrationService:
             headers=headers,
         )
         response.raise_for_status()
-        payload = response.json()
+        if response.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "text/event-stream":
+            payload = None
+            data_lines = []
+            # SSE messages can contain multiple data lines and non-response events.
+            for line in [*response.text.splitlines(), ""]:
+                if not line:
+                    if data_lines:
+                        event = json.loads("\n".join(data_lines))
+                        if isinstance(event, dict) and event.get("id") == request_id:
+                            payload = event
+                            break
+                        data_lines = []
+                elif line.startswith("data:"):
+                    value = line[5:]
+                    data_lines.append(value[1:] if value.startswith(" ") else value)
+        else:
+            payload = response.json()
         if not isinstance(payload, dict) or payload.get("id") != request_id:
             raise RuntimeError(f"MCP {method} returned an invalid response ID")
         if "error" in payload:
@@ -372,7 +391,7 @@ class McpToolRegistrationService:
             raise RuntimeError(f"MCP {method} failed: {error}")
         if not isinstance(payload.get("result"), dict):
             raise RuntimeError(f"MCP {method} returned no result object")
-        return response
+        return response, payload
 
     def _create_mcp_tool_function(
         self,
@@ -421,7 +440,7 @@ class McpToolRegistrationService:
 
             try:
                 async with httpx.AsyncClient(timeout=60.0) as client:
-                    response = await self._send_mcp_request(
+                    _, result = await self._send_mcp_request(
                         client,
                         server_url,
                         "tools/call",
@@ -431,7 +450,6 @@ class McpToolRegistrationService:
                         },
                         headers,
                     )
-                    result = response.json()
                     tool_result = result.get("result", {})
                     if tool_result.get("isError"):
                         raise RuntimeError(f"MCP tool '{tool_name}' reported failure")
