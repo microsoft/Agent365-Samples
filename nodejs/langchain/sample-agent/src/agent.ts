@@ -10,7 +10,7 @@ import { AgentNotificationActivity, NotificationType, createEmailResponseActivit
 // Observability Imports
 import { BaggageBuilder, BaggageBuilderUtils, InvokeAgentScope } from '@microsoft/opentelemetry';
 import type { A365Request, CallerDetails, InvokeAgentScopeDetails } from '@microsoft/opentelemetry';
-import { buildAgentDetails, resolveChannelName } from './observability';
+import { buildAgentDetails, captureSensitiveData, resolveChannelName } from './observability';
 import { Client, getClient } from './client';
 
 const EMAIL_CHANNEL_NAME = 'outlook';
@@ -92,10 +92,10 @@ export class A365Agent extends AgentApplication<TurnState> {
 
     try {
       await this.runTraced(turnContext, userMessage, async (scope) => {
-        scope?.recordInputMessages([userMessage]);
+        if (captureSensitiveData()) scope?.recordInputMessages([userMessage]);
         const client: Client = await getClient(this.authorization, A365Agent.authHandlerName, turnContext, displayName);
         const response = await client.invokeInferenceScope(userMessage);
-        scope?.recordOutputMessages([response]);
+        if (captureSensitiveData()) scope?.recordOutputMessages([response]);
         await turnContext.sendActivity(response);
       });
     } catch (error) {
@@ -131,7 +131,8 @@ export class A365Agent extends AgentApplication<TurnState> {
         try {
           return scope ? await scope.withActiveSpanAsync(() => work(scope)) : await work(null);
         } catch (error) {
-          scope?.recordError(error as Error);
+          scope?.recordError(captureSensitiveData() && error instanceof Error
+            ? error : new Error('Agent invocation failed'));
           throw error;
         } finally {
           scope?.dispose();
@@ -154,7 +155,7 @@ export class A365Agent extends AgentApplication<TurnState> {
     }
 
     const request: A365Request = {
-      content: userMessage,
+      content: captureSensitiveData() ? userMessage : undefined,
       conversationId: turnContext.activity?.conversation?.id,
       channel: { name: resolveChannelName(turnContext, channelName) },
     };
@@ -204,7 +205,7 @@ export class A365Agent extends AgentApplication<TurnState> {
 
     try {
       await this.runTraced(context, retrievePrompt, async (scope) => {
-        scope?.recordInputMessages([retrievePrompt]);
+        if (captureSensitiveData()) scope?.recordInputMessages([retrievePrompt]);
         const client: Client = await getClient(this.authorization, A365Agent.authHandlerName, context);
 
         // First, retrieve the email content
@@ -217,7 +218,7 @@ export class A365Agent extends AgentApplication<TurnState> {
         );
 
         const finalResponse = response || 'I have processed your email but do not have a response at this time.';
-        scope?.recordOutputMessages([finalResponse]);
+        if (captureSensitiveData()) scope?.recordOutputMessages([finalResponse]);
         await context.sendActivity(createEmailResponseActivity(finalResponse));
       }, EMAIL_CHANNEL_NAME);
     } catch (error) {

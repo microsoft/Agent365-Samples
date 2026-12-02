@@ -50,10 +50,12 @@ For comprehensive documentation and guidance on building agents with the Microso
 ### Azure AI Foundry endpoints
 
 For OpenAI-compatible endpoints whose URL path contains a complete `/v1`
-segment, set `AZURE_OPENAI_ENDPOINT` to that URL and configure
+API suffix (`/openai/v1` or a trailing `/v1`), set `AZURE_OPENAI_ENDPOINT` to that URL and configure
 `AZURE_OPENAI_API_KEY` and `AZURE_OPENAI_DEPLOYMENT`. The sample preserves the
 origin and path through `/v1`, uses `ChatOpenAI` with its standard bearer-key
-authentication, and does not append `api-version`. Standard Azure endpoints
+authentication, and does not append `api-version` or set `temperature` by
+default, allowing reasoning deployments that reject that parameter.
+Project routing prefixes (including projects named `v1`) are preserved. Standard Azure endpoints
 (including hostnames starting with `v1-`) continue to use `AzureChatOpenAI`.
 
 ### Observability export
@@ -79,14 +81,22 @@ hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
 
 The message and email handlers open one explicit `invoke_agent` scope per turn.
 LangChain auto-instrumentation is disabled to avoid a second LangGraph agent
-span. Explicit inference scopes and tool-call middleware create child `chat`
-and `execute_tool` spans. Tool failures are detected from structured error
+span. Model-call middleware creates one child inference span per actual model
+request, with tool spans as siblings rather than including tool latency in model
+latency. Tool failures are detected from structured error
 status and logged without response bodies; successful mailbox contents are
 never inspected for error-like text or written to application logs.
 Ordinary tool failures remain error messages the model can recover from, with
 failed tool spans recorded; interrupts and cancellation still propagate.
 Tool spans inherit the effective turn channel, including the Outlook override
 for email notifications.
+Message content, tool arguments, results, and detailed tool errors are excluded
+from spans by default. Set
+`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true` only when explicitly
+opting into sensitive-data capture, including any console exporter output.
+The agent user object ID comes from `recipient.aadObjectId`; its validated UPN
+comes from `recipient.agenticUserId`. Placeholder or invalid agent/tenant IDs
+leave Playground turns untraced.
 
 The Mail MCP manifest retains the existing shared audience and
 `McpServers.Mail.All` permission, so existing Blueprint grants are unchanged.

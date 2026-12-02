@@ -4,6 +4,15 @@
 import type { TurnContext } from '@microsoft/agents-hosting';
 import type { AgentDetails } from '@microsoft/opentelemetry';
 
+export function captureSensitiveData(): boolean {
+  return process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT === 'true';
+}
+
+function isIdentity(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+    && value !== '00000000-0000-0000-0000-000000000000';
+}
+
 /**
  * Builds the AgentDetails carried by every A365 scope in a turn.
  * Returns null when the runtime agent id or tenant is missing — the
@@ -16,7 +25,7 @@ export function buildAgentDetails(turnContext: TurnContext): AgentDetails | null
     || turnContext?.activity?.conversation?.tenantId
     || process.env.AGENT365_OBS_TENANT_ID
     || process.env.agent365Observability__tenantId || '';
-  if (!agentId || !tenantId) {
+  if (!isIdentity(agentId) || !isIdentity(tenantId)) {
     return null;
   }
 
@@ -24,9 +33,9 @@ export function buildAgentDetails(turnContext: TurnContext): AgentDetails | null
     agentId,
     agentName: process.env.agent365Observability__agentName || 'LangChainA365Agent',
     agentDescription: process.env.agent365Observability__agentDescription || '',
-    agentAUID: recipient?.agenticUserId ?? '',
-    agentEmail: typeof recipient?.id === 'string' && /^[^@\s]+@[^@\s]+$/.test(recipient.id)
-      ? recipient.id : '',
+    agentAUID: recipient?.aadObjectId ?? '',
+    agentEmail: typeof recipient?.agenticUserId === 'string' && /^[^@\s]+@[^@\s]+$/.test(recipient.agenticUserId)
+      ? recipient.agenticUserId : '',
     // Blueprint id drives the MAC roll-up view; agentId drives the per-instance view.
     agentBlueprintId: recipient?.agenticAppBlueprintId || process.env.agent365Observability__agentBlueprintId || '',
     tenantId,

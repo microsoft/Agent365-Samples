@@ -6,7 +6,28 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const vm = require('node:vm');
-const { test } = require('node:test');
+const { test, after } = require('node:test');
+for (const name of ['LANGCHAIN_TRACING', 'LANGCHAIN_TRACING_V2', 'LANGSMITH_TRACING', 'LANGSMITH_TRACING_V2']) {
+  process.env[name] = 'false';
+}
+process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = 'false';
+const outboundAttempts = [];
+const socket = require('node:net').Socket.prototype;
+const originalConnect = socket.connect;
+socket.connect = function () {
+  outboundAttempts.push('socket');
+  throw new Error('Unexpected outbound connection in offline tests');
+};
+const originalFetch = globalThis.fetch;
+globalThis.fetch = async () => {
+  outboundAttempts.push('fetch');
+  throw new Error('Unexpected outbound fetch in offline tests');
+};
+after(() => {
+  socket.connect = originalConnect;
+  globalThis.fetch = originalFetch;
+  assert.deepEqual(outboundAttempts, [], 'the suite must not attempt external connections');
+});
 const ts = require('typescript');
 
 const root = path.resolve(__dirname, '..');
@@ -55,6 +76,9 @@ test('Foundry routing matches only a complete v1 path segment and uses one crede
     ['https://foundry.example/openai/v1', 'https://foundry.example/openai/v1'],
     ['https://foundry.example/openai/v1/chat/completions?x=1', 'https://foundry.example/openai/v1'],
     ['https://v1-prod.example/v10/openai/v1/', 'https://v1-prod.example/v10/openai/v1'],
+    ['https://foundry.example/api/projects/v1/openai/v1', 'https://foundry.example/api/projects/v1/openai/v1'],
+    ['https://foundry.example/api/projects/v1/openai/v1/chat/completions', 'https://foundry.example/api/projects/v1/openai/v1'],
+    ['https://foundry.example/api/projects/openai/v1/openai/v1/responses', 'https://foundry.example/api/projects/openai/v1/openai/v1'],
   ]) {
     env.AZURE_OPENAI_ENDPOINT = endpoint;
     const model = context.createChatModel();
@@ -64,6 +88,7 @@ test('Foundry routing matches only a complete v1 path segment and uses one crede
     assert.equal(model.options.openAIApiKey, undefined);
     assert.equal(model.options.configuration.apiKey, undefined);
     assert.equal(model.options.configuration.defaultHeaders, undefined);
+    assert.equal(model.options.temperature, undefined);
   }
   for (const endpoint of [
     'https://v1-prod.openai.azure.com',
@@ -95,6 +120,21 @@ test('tool failure logging never reads or logs successful or failed mailbox cont
   assert.deepEqual(errors, ['MCP tool call failed (status=error).']);
 });
 
+test('bearer-only discovery diagnostics use the registration credential', async () => {
+  let credential;
+  const context = loadFunctions(['logToolServerDiagnostics'], {
+    process: { env: { BEARER_TOKEN: 'offline-bearer' } },
+    McpToolServerConfigurationService: class {
+      async listToolServers(turn, auth, handler, token) {
+        credential = token;
+        return [];
+      }
+    },
+  });
+  await context.logToolServerDiagnostics({}, {}, 'agentic');
+  assert.equal(credential, 'offline-bearer');
+});
+
 test('Foundry requests send only bearer authentication and no api-version', async () => {
   const { ChatOpenAI, AzureChatOpenAI } = require('@langchain/openai');
   const requests = [];
@@ -105,7 +145,7 @@ test('Foundry requests send only bearer authentication and no api-version', asyn
         configuration: {
           ...options.configuration,
           fetch: async (url, init) => {
-            requests.push({ url: String(url), headers: new Headers(init.headers) });
+            requests.push({ url: String(url), headers: new Headers(init.headers), body: JSON.parse(init.body) });
             return new Response(JSON.stringify({
               id: 'offline-completion', object: 'chat.completion', created: 0, model: 'offline-model',
               choices: [{ index: 0, message: { role: 'assistant', content: 'Done' }, finish_reason: 'stop' }],
@@ -120,7 +160,7 @@ test('Foundry requests send only bearer authentication and no api-version', asyn
     AzureChatOpenAI,
     process: { env: {
       AZURE_OPENAI_API_KEY: 'offline-key',
-      AZURE_OPENAI_DEPLOYMENT: 'offline-model',
+      AZURE_OPENAI_DEPLOYMENT: 'o3',
       AZURE_OPENAI_ENDPOINT: 'https://foundry.example/openai/v1/chat/completions',
     } },
   });
@@ -130,6 +170,7 @@ test('Foundry requests send only bearer authentication and no api-version', asyn
   assert.equal(requests[0].headers.get('authorization'), 'Bearer offline-key');
   assert.equal(requests[0].headers.has('api-key'), false);
   assert.equal(new URL(requests[0].url).searchParams.has('api-version'), false);
+  assert.equal(requests[0].body.temperature, undefined);
 });
 
 test('agent details require both identities and never use an object ID as email', () => {
@@ -140,23 +181,31 @@ test('agent details require both identities and never use an object ID as email'
   keys.forEach(key => delete process.env[key]);
   try {
     const { buildAgentDetails } = loadModule('observability.ts');
-    const recipient = { agenticAppId: 'runtime-agent', agenticUserId: 'user-object-id' };
+    const recipient = {
+      agenticAppId: '11111111-1111-1111-1111-111111111111',
+      agenticUserId: 'agent@example.com',
+      aadObjectId: '33333333-3333-3333-3333-333333333333',
+      id: '28:opaque-channel-id',
+    };
     const context = { activity: { recipient } };
     assert.equal(buildAgentDetails(context), null);
-    recipient.tenantId = 'runtime-tenant';
+    recipient.tenantId = '22222222-2222-2222-2222-222222222222';
     const details = buildAgentDetails(context);
-    assert.equal(details.agentId, 'runtime-agent');
-    assert.equal(details.agentAUID, 'user-object-id');
-    assert.equal(details.agentEmail, '');
-    recipient.id = 'agent@example.com';
+    assert.equal(details.agentId, recipient.agenticAppId);
+    assert.equal(details.agentAUID, recipient.aadObjectId);
     assert.equal(buildAgentDetails(context).agentEmail, 'agent@example.com');
-    recipient.id = '28:channel-specific-id';
+    recipient.agenticUserId = 'not-an-email';
     assert.equal(buildAgentDetails(context).agentEmail, '');
     delete recipient.agenticAppId;
     assert.equal(buildAgentDetails(context), null);
-    process.env.AGENT365_OBS_AGENT_ID = 'configured-agent';
-    process.env.AGENT365_OBS_TENANT_ID = 'configured-tenant';
-    assert.equal(buildAgentDetails({ activity: {} }).tenantId, 'configured-tenant');
+    process.env.AGENT365_OBS_AGENT_ID = '44444444-4444-4444-4444-444444444444';
+    process.env.AGENT365_OBS_TENANT_ID = '55555555-5555-5555-5555-555555555555';
+    assert.equal(buildAgentDetails({ activity: {} }).tenantId, process.env.AGENT365_OBS_TENANT_ID);
+    const example = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
+    for (const key of ['AGENT365_OBS_AGENT_ID', 'AGENT365_OBS_TENANT_ID']) {
+      process.env[key] = example.match(new RegExp(`^${key}=(.*)$`, 'm'))[1].trim();
+    }
+    assert.equal(buildAgentDetails({ activity: {} }), null, 'template identities run untraced');
   } finally {
     for (const key of keys) {
       if (previous[key] === undefined) delete process.env[key];
@@ -165,7 +214,7 @@ test('agent details require both identities and never use an object ID as email'
   }
 });
 
-test('a tool-using turn exports one invoke_agent with chat and tool children', async () => {
+test('tool turns export per-request model spans, private payloads, and recoverable errors', async () => {
   const { trace, context } = require('@opentelemetry/api');
   const { AsyncLocalStorageContextManager } = require('@opentelemetry/context-async-hooks');
   const { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } = require('@opentelemetry/sdk-trace-base');
@@ -210,13 +259,15 @@ test('a tool-using turn exports one invoke_agent with chat and tool children', a
           generations: [{
             text: hasToolResult ? 'Done' : '',
             message: new AIMessage(hasToolResult ? 'Done' : {
-              content: '', tool_calls: [{ name: 'lookup', args: {}, id: 'call-1', type: 'tool_call' }],
+              content: '', tool_calls: [{ name: 'lookup', args: { query: sentinel }, id: 'call-1', type: 'tool_call' }],
             }),
           }],
         };
       }
     }
     let failTool = false;
+    let returnedError = false;
+    const sentinel = 'SENTINEL_PRIVATE_MAILBOX_BODY';
     let observedToolResult;
     let middleware;
     const helpers = loadModule('observability.ts');
@@ -231,9 +282,12 @@ test('a tool-using turn exports one invoke_agent with chat and tool children', a
             return createAgent({
               ...agent.options,
               tools: [tool(async () => {
-                if (failTool) throw new Error('Offline MCP failure');
-                return 'offline result';
-              }, { name: 'lookup', description: 'Offline lookup', schema: z.object({}) })],
+                if (failTool) throw failTool;
+                if (returnedError) return new (require('@langchain/core/messages').ToolMessage)({
+                  content: sentinel, status: 'error', tool_call_id: 'call-1', name: 'lookup',
+                });
+                return sentinel;
+              }, { name: 'lookup', description: 'Offline lookup', schema: z.object({ query: z.string() }) })],
             });
           }
         },
@@ -278,14 +332,20 @@ test('a tool-using turn exports one invoke_agent with chat and tool children', a
     const chats = spans.filter(span => span.attributes['gen_ai.operation.name']?.toLowerCase() === 'chat');
     const tools = spans.filter(span => span.attributes['gen_ai.operation.name'] === 'execute_tool');
     assert.equal(agents.length, 1, 'one invoke_agent span');
-    assert.equal(chats.length, 1, 'one chat span');
+    assert.equal(chats.length, 2, 'one chat span per actual model request');
     assert.equal(tools.length, 1, `one tool span; captured: ${spans.map(span => span.name).join(', ')}`);
+    assert.equal(tools[0].status.code, 1, 'successful tool outcome is recorded without payloads');
     assert.equal(chats[0].parentSpanContext.spanId, agents[0].spanContext().spanId);
-    assert.equal(tools[0].parentSpanContext.spanId, chats[0].spanContext().spanId);
+    assert.equal(chats[1].parentSpanContext.spanId, agents[0].spanContext().spanId);
+    assert.equal(tools[0].parentSpanContext.spanId, agents[0].spanContext().spanId);
+    assert.ok(chats[0].endTime[0] < tools[0].startTime[0]
+      || (chats[0].endTime[0] === tools[0].startTime[0] && chats[0].endTime[1] <= tools[0].startTime[1]));
+    assert.ok(!JSON.stringify(spans.map(span => ({ attributes: span.attributes, events: span.events }))).includes(sentinel));
+    assert.equal(tools[0].attributes['gen_ai.tool.call.arguments'], undefined);
     assert.ok(spans.every(span => span.spanContext().traceId === agents[0].spanContext().traceId));
 
     exporter.reset();
-    failTool = true;
+    failTool = new Error('Offline MCP failure');
     const recovered = await client.getClient({}, 'agentic', turn);
     assert.equal(await recovered.invokeInferenceScope('Try a failing tool'), 'Done');
     await provider.forceFlush();
@@ -293,6 +353,51 @@ test('a tool-using turn exports one invoke_agent with chat and tool children', a
       span.attributes['gen_ai.operation.name'] === 'execute_tool');
     assert.equal(failedTools.length, 1);
     assert.equal(failedTools[0].status.code, 2, 'failed tool span is marked as an error');
+
+    exporter.reset();
+    failTool = 'string rejection';
+    const stringClient = await client.getClient({}, 'agentic', turn);
+    assert.equal(await stringClient.invokeInferenceScope('Recover from a string'), 'Done');
+    await provider.forceFlush();
+    assert.equal(exporter.getFinishedSpans().find(span =>
+      span.attributes['gen_ai.operation.name'] === 'execute_tool').status.code, 2);
+
+    exporter.reset();
+    failTool = false;
+    returnedError = true;
+    const returnedErrorClient = await client.getClient({}, 'agentic', turn);
+    assert.equal(await returnedErrorClient.invokeInferenceScope('Recover from an error message'), 'Done');
+    await provider.forceFlush();
+    assert.equal(exporter.getFinishedSpans().find(span =>
+      span.attributes['gen_ai.operation.name'] === 'execute_tool').status.code, 2);
+    assert.ok(!JSON.stringify(exporter.getFinishedSpans().map(span =>
+      ({ attributes: span.attributes, events: span.events }))).includes(sentinel));
+    returnedError = false;
+
+    const structuredError = new (require('@langchain/core/messages').ToolMessage)({
+      content: sentinel, status: 'error', name: 'unknown-tool', tool_call_id: 'unknown-call',
+    });
+    const tracedRequest = {
+      toolCall: { id: 'unknown-call', name: 'unknown-tool', args: {} },
+      runtime: { signal: new AbortController().signal },
+    };
+    assert.equal(await middleware.wrapToolCall(tracedRequest, async () => structuredError), structuredError);
+    exporter.reset();
+    const { GraphInterrupt: TracedInterrupt } = require('@langchain/langgraph');
+    const tracedInterrupt = new TracedInterrupt([]);
+    await assert.rejects(middleware.wrapToolCall(tracedRequest, async () => { throw tracedInterrupt; }),
+      error => error === tracedInterrupt);
+    await provider.forceFlush();
+    assert.ok(exporter.getFinishedSpans().every(span => span.status.code !== 2),
+      'graph control flow is not a tool failure');
+
+    exporter.reset();
+    process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = 'true';
+    const captureClient = await client.getClient({}, 'agentic', turn);
+    await captureClient.invokeInferenceScope('Explicit payload capture');
+    await provider.forceFlush();
+    assert.ok(JSON.stringify(exporter.getFinishedSpans().map(span => span.attributes)).includes(sentinel));
+    process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = 'false';
 
     const request = {
       toolCall: { id: 'failed-call', name: 'lookup', args: {} },
@@ -340,8 +445,31 @@ test('a tool-using turn exports one invoke_agent with chat and tool children', a
     const emailSpans = exporter.getFinishedSpans();
     assert.equal(emailSpans.filter(span => span.attributes['gen_ai.operation.name'] === 'invoke_agent').length, 1);
     assert.equal(emailSpans.filter(span => span.attributes['gen_ai.operation.name'] === 'execute_tool').length, 2);
+    assert.equal(emailSpans.filter(span => span.attributes['gen_ai.operation.name']?.toLowerCase() === 'chat').length, 4);
+    assert.ok(!JSON.stringify(emailSpans.map(span => ({ attributes: span.attributes, events: span.events }))).includes(sentinel));
     assert.ok(emailSpans.every(span => span.attributes['microsoft.channel.name'] === 'outlook'),
       'invocation, inference and tool spans all use the email override');
+
+    exporter.reset();
+    const example = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
+    const identityKeys = ['AGENT365_OBS_AGENT_ID', 'AGENT365_OBS_TENANT_ID'];
+    const savedIdentities = identityKeys.map(key => process.env[key]);
+    try {
+      for (const key of identityKeys) {
+        process.env[key] = example.match(new RegExp(`^${key}=(.*)$`, 'm'))[1].trim();
+      }
+      await new A365Agent().handleAgentMessageActivity({
+        ...turn, activity: { ...turn.activity, recipient: {} },
+      }, {});
+      await provider.forceFlush();
+      assert.equal(exporter.getFinishedSpans().length, 0,
+        'Playground turns using example placeholder identities do not open scopes');
+    } finally {
+      identityKeys.forEach((key, index) => {
+        if (savedIdentities[index] === undefined) delete process.env[key];
+        else process.env[key] = savedIdentities[index];
+      });
+    }
   } finally {
     if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previousKey;
