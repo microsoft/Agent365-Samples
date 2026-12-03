@@ -34,7 +34,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 ## Prerequisites
 
-- .NET 8.0 or higher
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for Agent 365 SDK 3.0.0. For a framework-dependent deployment, use the ASP.NET Core 10 runtime on the host.
 - Microsoft Agent 365 SDK
 - Azure/OpenAI API credentials
 - OpenWeather Credentials (if using the OpenWeather Tool) 

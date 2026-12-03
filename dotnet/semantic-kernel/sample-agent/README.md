@@ -31,7 +31,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 ## Prerequisites
 
-- .NET 8 SDK for this sample, which targets `net8.0` and uses Agent 365 SDK 2.0.0. To use the v3 packages, retarget to `net10.0` and build with the .NET 10 SDK.
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for Agent 365 SDK 3.0.0. For a framework-dependent deployment, use the ASP.NET Core 10 runtime on the host.
 - Microsoft Agent 365 SDK
 - Semantic Kernel 1.66.0 or higher
 - Azure/OpenAI API credentials

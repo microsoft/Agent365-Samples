@@ -57,7 +57,7 @@ Response to User
 
 ## Prerequisites
 
-- [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) or later
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for Agent 365 SDK 3.0.0. For a framework-dependent deployment, use the ASP.NET Core 10 runtime on the host.
 - Azure OpenAI resource with a CUA-capable model deployment:
   - `computer-use-preview` or `gpt-5.4` / `gpt-5.4-mini`
   - [Request access to gpt-5.4](https://aka.ms/OAI/gpt54access) if needed
