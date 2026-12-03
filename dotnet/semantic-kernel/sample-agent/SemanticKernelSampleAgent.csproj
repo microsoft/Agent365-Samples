@@ -17,8 +17,8 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Microsoft.Agents.A365.Notifications" Version="*-beta.*" />
-		<PackageReference Include="Microsoft.Agents.A365.Tooling.Extensions.SemanticKernel" Version="*-beta.*" />
+		<PackageReference Include="Microsoft.Agents.A365.Notifications" Version="2.0.0" />
+		<PackageReference Include="Microsoft.Agents.A365.Tooling.Extensions.SemanticKernel" Version="2.0.0" />
 	</ItemGroup>
 
 	<ItemGroup>

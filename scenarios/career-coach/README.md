@@ -55,7 +55,7 @@ This sample uses the following Microsoft Agents and Agent 365 packages:
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | **22.x or later** | Required by the Microsoft 365 Agents SDK and `@microsoft/opentelemetry` packages; use the latest patch release of your Node.js line. `nvm-windows` or `nvm` recommended. |
+| Node.js | **22.23.4+ on Node 22, 24.22.1+ on Node 24, or 26.12.1+** | Supported by `@microsoft/opentelemetry` 1.6.0. `nvm-windows` or `nvm` recommended. |
 | PowerShell | 5.1 or 7.x | Every terminal snippet in this guide uses PowerShell. |
 | VS Code | 1.90+ | Optional but recommended (Copilot Chat + integrated terminal). |
 | Azure subscription | any | For Azure OpenAI (GPT-4o deployment) + the A365 app registration. |

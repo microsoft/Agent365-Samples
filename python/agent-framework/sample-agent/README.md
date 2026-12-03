@@ -32,6 +32,8 @@ This sample uses the following Microsoft Agents and Agent 365 packages:
 - [microsoft-agents-a365-tooling-extensions-agentframework · PyPI](https://pypi.org/project/microsoft-agents-a365-tooling-extensions-agentframework/)
 - [microsoft-opentelemetry · PyPI](https://pypi.org/project/microsoft-opentelemetry/)
 
+The sample starts tracing with the Microsoft OpenTelemetry distro, but [host_agent_server.py](host_agent_server.py) still imports `BaggageBuilder` from the retired Agent 365 observability core package. Keep that dependency when running this version. For a new v3 integration, use the [distro's baggage helper](https://github.com/microsoft/Agent365-python/blob/main/docs/observability-migration.md) instead.
+
 For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
 
 ## Prerequisites

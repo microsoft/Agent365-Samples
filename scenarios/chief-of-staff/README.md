@@ -127,7 +127,7 @@ use the same final title, including when resuming an older checkpoint.
 
 Install on your dev box:
 
-- **Node.js ≥ 22** (`node --version`) — required by the Microsoft 365 Agents SDK (`@microsoft/agents-hosting`) and the patched MSAL Node dependency (7.1.0+)
+- **Node.js ≥ 22** (`node --version`) — required by the Microsoft 365 Agents SDK (`@microsoft/agents-hosting`)
 - **npm ≥ 9**
 - **Azure CLI** (`az --version`) — needed for the one-shot Graph scope grants
 - **PowerShell 7+** — the bootstrap script assumes it
@@ -802,7 +802,7 @@ level. Every log line is single-line JSON-ish, easy to grep.
 
 ## 10. Deploy to Azure
 
-The same code runs on Azure App Service (Linux, Node 20):
+The same code runs on Azure App Service (Linux, Node 22):
 
 - Build: `npm run build` → point Node runtime at `dist/index.js`
 - Deploy `ToolingManifest.json` next to `dist/` — the WorkIQ MCP servers are

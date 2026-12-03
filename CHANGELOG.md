@@ -8,9 +8,10 @@ The samples aren't versioned or released as packages, so changes are grouped by 
 
 ### Fixed
 
-- Node.js LangChain sample: `npm run dev` no longer crashes in `ts-node` (`TypeError: Cannot read properties of undefined (reading 'fileExists')`) after a fresh `npm install`. The sample didn't declare `typescript`, so npm installed `ts-node`'s peer dependency at the latest version (TypeScript 7), which `ts-node` can't load. The sample now declares `typescript` `^5.9.2` as a dev dependency, like the other Node.js samples.
-- Node.js LangChain sample: when no LLM settings are configured, the startup error now tells you to copy `.env.example` to `.env`. `.env.example` now includes `ENABLE_A365_OBSERVABILITY_EXPORTER`, and its README documents the command-line run steps.
-- Corrected the Node.js runtime prerequisite in the Node.js sample and scenario READMEs to Node.js 22 or later, which the current Microsoft 365 Agents SDK and `@microsoft/opentelemetry` packages require.
+- The LangChain sample, its `quickstart-before` project, and the Vercel sample now declare TypeScript 5 for their `ts-node` dev commands. Without a declared compiler, a fresh install could select TypeScript 7 and crash in `ts-node` before running any sample code.
+- The LangChain README documents credential setup before the first run; the startup diagnostic identifies the required settings without asking users to replace an existing `.env`. The sample template documents the Agent 365 exporter switch.
+- Updated Node.js runtime prerequisites, including the supported patch versions for samples using `@microsoft/opentelemetry` 1.6.0.
+- Kept the .NET 8 Semantic Kernel starter on Agent 365 SDK 2.0.0 rather than floating to packages with a different target framework. The autonomous sample guides and README template install the stable CLI by default.
 - Corrected the Agent 365 CLI install command in the chief-of-staff scenario. The CLI is a .NET tool, not an npm package.
 - Fixed broken `SECURITY.md`, `LICENSE.md`, and design-document links in sample README files.
 
@@ -21,6 +22,12 @@ The samples aren't versioned or released as packages, so changes are grouped by 
 - Sample README files link to [SUPPORT.md](SUPPORT.md).
 - The .NET Semantic Kernel sample's design document lists `Microsoft.OpenTelemetry` instead of the deprecated observability packages.
 - Replaced the previous contents of this changelog, which described an unrelated SDK.
+
+## 2026-12
+
+### Added
+
+- W365 computer use sample: pool targeting and MCP protocol selection ([#358](https://github.com/microsoft/Agent365-Samples/pull/358)).
 
 ## 2026-11
 
@@ -43,10 +50,11 @@ The samples aren't versioned or released as packages, so changes are grouped by 
 - Updated Agent 365 SDK references to 2.0.0 ([#350](https://github.com/microsoft/Agent365-Samples/pull/350)).
 - Sample README files link to the specific packages each sample uses instead of the SDK repositories ([#347](https://github.com/microsoft/Agent365-Samples/pull/347)).
 - Added metadata to sample README files for the Microsoft Learn samples browser ([#345](https://github.com/microsoft/Agent365-Samples/pull/345), [#346](https://github.com/microsoft/Agent365-Samples/pull/346), [#348](https://github.com/microsoft/Agent365-Samples/pull/348)).
-- All samples export observability data through the service-to-service (S2S) `/otlp` route with a dedicated app-only token provider. See [Agent 365 observability S2S export](docs/observability-s2s.md) ([#339](https://github.com/microsoft/Agent365-Samples/pull/339)).
+- Samples configured for Agent 365 export use the service-to-service (S2S) `/otlp` route with a dedicated app-only token provider. See [Agent 365 observability S2S export](docs/observability-s2s.md) ([#339](https://github.com/microsoft/Agent365-Samples/pull/339)).
 
 ### Security
 
+- Updated vulnerable npm dependencies in Node.js samples ([#355](https://github.com/microsoft/Agent365-Samples/pull/355)).
 - Email notification handlers treat email content as untrusted input ([#344](https://github.com/microsoft/Agent365-Samples/pull/344)).
 - GitHub Actions are pinned to full-length commit SHAs ([#342](https://github.com/microsoft/Agent365-Samples/pull/342)).
 
@@ -54,7 +62,7 @@ The samples aren't versioned or released as packages, so changes are grouped by 
 
 ### Added
 
-- Salesforce Apex native Agent 365 observability sample ([#327](https://github.com/microsoft/Agent365-Samples/pull/327)), later moved to `agent-platforms/salesforce` ([#331](https://github.com/microsoft/Agent365-Samples/pull/331)), with Agentforce agent activity surfaced in the Microsoft 365 admin center ([#328](https://github.com/microsoft/Agent365-Samples/pull/328)).
+- The Salesforce sample moved to `agent-platforms/salesforce` ([#331](https://github.com/microsoft/Agent365-Samples/pull/331)) and surfaced Agentforce agent activity in the Microsoft 365 admin center ([#328](https://github.com/microsoft/Agent365-Samples/pull/328)).
 - W365 computer use sample: screenshare ([#329](https://github.com/microsoft/Agent365-Samples/pull/329)), observability instrumentation ([#332](https://github.com/microsoft/Agent365-Samples/pull/332)), and authentication documentation ([#335](https://github.com/microsoft/Agent365-Samples/pull/335)).
 
 ### Changed
@@ -65,6 +73,7 @@ The samples aren't versioned or released as packages, so changes are grouped by 
 
 ### Added
 
+- Salesforce Apex native Agent 365 observability sample ([#327](https://github.com/microsoft/Agent365-Samples/pull/327)).
 - W365 computer use sample agent (.NET) ([#305](https://github.com/microsoft/Agent365-Samples/pull/305)), with W365 tools exposed to the model and session-expiry recovery ([#325](https://github.com/microsoft/Agent365-Samples/pull/325)).
 - Launch profiles for the .NET Agent Framework sample, with Agents Playground mode as the default ([#320](https://github.com/microsoft/Agent365-Samples/pull/320)).
 
@@ -95,7 +104,7 @@ The samples aren't versioned or released as packages, so changes are grouped by 
 
 ### Changed
 
-- Node.js, Python, and .NET Agent Framework samples adopted the Microsoft OpenTelemetry distro ([#282](https://github.com/microsoft/Agent365-Samples/pull/282), [#283](https://github.com/microsoft/Agent365-Samples/pull/283), [#284](https://github.com/microsoft/Agent365-Samples/pull/284)).
+- The Node.js LangChain sample and the Python and .NET Agent Framework samples adopted the Microsoft OpenTelemetry distro ([#282](https://github.com/microsoft/Agent365-Samples/pull/282), [#283](https://github.com/microsoft/Agent365-Samples/pull/283), [#284](https://github.com/microsoft/Agent365-Samples/pull/284)).
 - Updated the Python Claude sample ([#275](https://github.com/microsoft/Agent365-Samples/pull/275)) and tooling manifests ([#260](https://github.com/microsoft/Agent365-Samples/pull/260)).
 
 ### Fixed

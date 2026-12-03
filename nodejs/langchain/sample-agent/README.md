@@ -36,7 +36,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 >
 > To run the template in your local dev machine, you will need:
 >
-> - [Node.js](https://nodejs.org/), version 22 or later (the Microsoft 365 Agents SDK and `@microsoft/opentelemetry` packages require Node.js 22+)
+> - [Node.js](https://nodejs.org/): 22.23.4+ on Node 22, 24.22.1+ on Node 24, or 26.12.1+ (supported by `@microsoft/opentelemetry` 1.6.0).
 > - [Microsoft 365 Agents Toolkit Visual Studio Code Extension](https://aka.ms/teams-toolkit) latest version 
 > - Prepare your own Azure/openAI API credentials
 > - Azure CLI signed in with `az login`
@@ -77,7 +77,7 @@ hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
    npm install
    ```
 
-1. Create your `.env` file from the template. The agent reads its LLM settings from `.env` at startup, so do this before you start it.
+1. If `.env` already exists, keep it and go to the next step. Otherwise, create it from the template before starting the agent:
 
    ```bash
    cp .env.example .env
@@ -95,13 +95,13 @@ hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
 
    When the agent is running, the console shows `Server listening on http://127.0.0.1:3978`, and `http://127.0.0.1:3978/api/health` returns `{"status":"healthy",...}`. Messages are received on `/api/messages`.
 
-If no LLM settings are configured, the agent stops at startup with `No OpenAI credentials found. Copy .env.example to .env, then set either ...`. Complete steps 2 and 3, then save a file or type `rs` to restart `nodemon`.
+If startup reports `OpenAI configuration is incomplete`, check the settings in your existing `.env`. After saving it, type `rs` in the `nodemon` terminal or rerun `npm run dev`.
 
 ## Running the Agent in Microsoft 365 Agents Playground
 
 1. First, select the Microsoft 365 Agents Toolkit icon on the left in the VS Code toolbar.
 1. In file *env/.env.playground.user*, fill in your Azure OpenAI key `SECRET_AZURE_OPENAI_API_KEY=<your-key>`, endpoint `AZURE_OPENAI_ENDPOINT=<your-endpoint>`, and deployment name `AZURE_OPENAI_DEPLOYMENT_NAME=<your-deployment>` if you're using Azure OpenAI.
-1. In file *env/.env.playground.user*, fill in your OpenAI key `SECRET_OPENAI_API_KEY=<your-key>` if you're using OpenAI.
+1. If you're using OpenAI instead, uncomment and set `SECRET_OPENAI_API_KEY` in `env/.env.playground.user`. Also uncomment the `OPENAI_API_KEY` mapping in [m365agents.playground.yml](m365agents.playground.yml) so the Playground passes the key to the agent.
 1. In file *env/.env.playground*, fill in your custom app registration client id `CLIENT_APP_ID`.
 1. Press F5 to start debugging which launches your agent in Microsoft 365 Agents Playground using a web browser. Select `Debug in Microsoft 365 Agents Playground`.
 1. You can send any message to get a response from the agent.
