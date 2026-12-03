@@ -57,6 +57,10 @@ Callbacks reject redirects to avoid forwarding `x-internal-token`. Set
 `AGENT_CALLBACK_URL` to the final HTTPS endpoint, not a redirecting URL.
 This package has its own lockfile and the same pinned `follow-redirects`
 security fix as the parent agent; CI installs and builds both packages.
+It also pins the official `cross-spawn` 7.1.0 release at commit
+`515dc55a97592a3d96745b8ed47d084baff00f1f` and overrides transitive consumers
+for [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m).
+Git is required during installation until the package feed serves that patched release.
 
 **1. Create the Function App** (once):
 

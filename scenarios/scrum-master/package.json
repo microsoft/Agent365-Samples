@@ -44,6 +44,7 @@
     "@microsoft/agents-hosting": "^1.2.2",
     "@openai/agents": "^0.7.2",
     "axios": "^1.18.1",
+    "cross-spawn": "git+https://github.com/moxystudio/node-cross-spawn.git#515dc55a97592a3d96745b8ed47d084baff00f1f",
     "dotenv": "^17.2.2",
     "express": "^5.1.0",
     "follow-redirects": "git+https://github.com/follow-redirects/follow-redirects.git#7130c835c45e71dcce25fcc999febe14c97ef64d",
@@ -69,6 +70,7 @@
     "typescript": "^5.9.2"
   },
   "overrides": {
+    "cross-spawn": "$cross-spawn",
     "zod": "$zod",
     "@opentelemetry/otlp-transformer@0.217.0": {
       "protobufjs": "^8.6.6"

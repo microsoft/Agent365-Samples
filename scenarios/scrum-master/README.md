@@ -63,6 +63,8 @@ The 0.217.x OTLP transformer's protobuf runtime is overridden to 8.6.6+ to avoid
 
 Until the package feed serves `follow-redirects` 1.16.2, the package pins the official MIT-licensed release at immutable Git commit `7130c835c45e71dcce25fcc999febe14c97ef64d` and shares that version with Axios. A loopback-only regression test verifies normal and cross-realm sensitive-header arrays. Replace the Git source with the patched registry release once it is available; do not downgrade Axios or suppress [GHSA-mrwp-f3q8-3g9p](https://github.com/advisories/GHSA-mrwp-f3q8-3g9p).
 
+Both packages also pin the official MIT-licensed `cross-spawn` 7.1.0 release at immutable Git commit `515dc55a97592a3d96745b8ed47d084baff00f1f` until the package feed serves it. The override applies to MCP tooling and build-tool consumers, fixing Windows batch-file argument handling in [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m). Git must be available during installation. Offline tests verify literal argument round-tripping, including Windows batch forwarding. Replace the Git pin with the patched registry release once available; keep Dependency Review enabled.
+
 ## Quick start — mock mode (no external services)
 
 Uses the built-in mock Jira sprint in [`src/mock/jira-mock.ts`](src/mock/jira-mock.ts) and an in-memory roster/standup path. This exercises local card interactions, not real Teams delivery or SharePoint persistence.
