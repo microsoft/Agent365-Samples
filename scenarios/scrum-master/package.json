@@ -70,6 +70,7 @@
     "typescript": "^5.9.2"
   },
   "overrides": {
+    "ws": "^8.23.0",
     "cross-spawn": "$cross-spawn",
     "zod": "$zod",
     "@opentelemetry/otlp-transformer@0.217.0": {

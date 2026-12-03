@@ -65,6 +65,8 @@ Until the package feed serves `follow-redirects` 1.16.2, the package pins the of
 
 Both packages also pin the official MIT-licensed `cross-spawn` 7.1.0 release at immutable Git commit `515dc55a97592a3d96745b8ed47d084baff00f1f` until the package feed serves it. The override applies to MCP tooling and build-tool consumers, fixing Windows batch-file argument handling in [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m). Git must be available during installation. Offline tests verify literal argument round-tripping, including Windows batch forwarding. Replace the Git pin with the patched registry release once available; keep Dependency Review enabled.
 
+The OpenAI SDK's transitive `ws` dependency is overridden to 8.23.0+ for the automatic Pong buffering fix in [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
+
 ## Quick start — mock mode (no external services)
 
 Uses the built-in mock Jira sprint in [`src/mock/jira-mock.ts`](src/mock/jira-mock.ts) and an in-memory roster/standup path. This exercises local card interactions, not real Teams delivery or SharePoint persistence.
