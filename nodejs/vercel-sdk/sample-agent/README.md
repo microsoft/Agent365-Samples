@@ -40,6 +40,8 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 ### Observability export
 
+The sample supports Agent 365 as its only remote telemetry destination. Its bootstrap ignores ambient OTLP and Application Insights endpoints and disables distro SDKStats. With export off, telemetry stays local.
+
 `src/index.ts` imports `src/otel.ts` first. This sample uses
 the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry); with
 `a365.useS2SEndpoint: true`, exports post to

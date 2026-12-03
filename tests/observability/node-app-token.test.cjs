@@ -90,6 +90,18 @@ test('OpenAI instrumentation observes both agent invocation and inference', () =
   });
 });
 
+for (const directory of [
+  ...['openai', 'copilot-studio', 'devin', 'perplexity', 'vercel-sdk'].map(s => `nodejs/${s}/sample-agent`),
+  'scenarios/chief-of-staff',
+]) {
+  test(`${directory}: disabled export cannot send telemetry to ambient endpoints`, () => {
+    const output = execFileSync(process.execPath, [
+      path.join(__dirname, 'fixtures/local-export-smoke.cjs'), directory,
+    ], { cwd: __dirname, encoding: 'utf8', timeout: 60_000 });
+    assert.match(output, /local-only-regression-span/, 'span should reach the local console exporter');
+  });
+}
+
 for (const sample of samples) {
   test(`${sample}: exporter remains opt-in without requiring OBS credentials for local runs`, () => {
     const { isObservabilityExportEnabled, createObservabilityTokenResolver } = load(sample);
@@ -123,6 +135,11 @@ for (const sample of samples) {
       assert.equal(fs.readFileSync(clientFile, 'utf8').includes('ObservabilityManager.configure'), false);
     }
   });
+  test(`${sample}: exporter scope overrides cannot request workload tokens`, async () => {
+    const { service, calls } = fixture(sample);
+    await assert.rejects(service.resolve(config.agentId, config.tenantId, ['https://graph.microsoft.com/.default']), /OBS application scope/);
+    assert.equal(calls.length, 0);
+  });
   for (const scenario of ['AI Teammate', 'human OBO']) {
     test(`${sample}: ${scenario} OBS uses app-only FMI, not business OBO`, async () => {
       const { service, calls, accessToken } = fixture(sample);
@@ -137,11 +154,6 @@ for (const sample of samples) {
         for (const forbidden of ['assertion', 'user_fic', 'requested_token_use']) {
           assert.equal(call.form.has(forbidden), false);
         }
-        test(`${sample}: exporter scope overrides cannot request workload tokens`, async () => {
-          const { service, calls } = fixture(sample);
-          await assert.rejects(service.resolve(config.agentId, config.tenantId, ['https://graph.microsoft.com/.default']), /OBS application scope/);
-          assert.equal(calls.length, 0);
-        });
       }
       assert.equal(calls[0].form.get('client_id'), config.blueprintClientId);
       assert.equal(calls[0].form.get('client_secret'), config.blueprintClientSecret);
@@ -419,6 +431,10 @@ for (const sample of [...samples, 'autonomous/github-trending']) {
       context.isObservabilityExportEnabled = () => false;
       vm.runInNewContext(compiled.outputText, context);
       assert.equal(context.module.exports.a365.enableObservabilityExporter, false);
+    }
+    if (sample === 'copilot-studio' || sample === 'openai') {
+      assert.equal(options.maxQueueSize, 10);
+      assert.equal(options.maxExportBatchSize, 10);
     }
     if (sample === 'langchain') {
       assert.equal(options.durableDelivery.enabled, false, 'old stored route choices must not replay');

@@ -404,6 +404,8 @@ Use the dependency versions in `package.json` so the OpenAI application and the 
 copy .env.template .env
 ```
 
+The sample supports Agent 365 as its only remote telemetry destination. Its bootstrap ignores ambient OTLP and Application Insights endpoints and disables distro SDKStats. With export off, telemetry stays local.
+
 Observability export is off by default. To enable it, grant the agent `Agent365.Observability.OtelWrite` application permission with admin consent, then set `ENABLE_A365_OBSERVABILITY_EXPORTER=true`. The distro uses an app-only token derived from the hosting connection, not the user’s Graph or MCP token.
 
 **Minimum required** for a running agent:

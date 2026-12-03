@@ -8,6 +8,12 @@ const sampleRequire = createRequire(path.resolve(
   __dirname, '../../../nodejs/openai/sample-agent/package.json',
 ));
 
+// This fixture constructs its own in-memory pipeline, not the sample bootstrap.
+process.env.MICROSOFT_OTEL_SDKSTATS_DISABLED = 'true';
+for (const key of ['ENDPOINT', 'TRACES_ENDPOINT', 'METRICS_ENDPOINT', 'LOGS_ENDPOINT']) {
+  delete process.env[`OTEL_EXPORTER_OTLP_${key}`];
+}
+process.env.OTEL_TRACES_SAMPLER = 'always_on';
 global.fetch = async () => { throw new Error('Unexpected network request in offline tracing test'); };
 
 const {
@@ -18,6 +24,7 @@ const { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } = sampleRequ
 async function main() {
   const memory = new InMemorySpanExporter();
   useMicrosoftOpenTelemetry({
+    azureMonitor: { enabled: false },
     a365: { enabled: true, enableObservabilityExporter: false },
     enableConsoleExporters: false,
     instrumentationOptions: { openaiAgents: { enabled: true } },

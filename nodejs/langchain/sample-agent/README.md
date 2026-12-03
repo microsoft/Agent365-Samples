@@ -50,6 +50,8 @@ For comprehensive documentation and guidance on building agents with the Microso
 `src/index.ts` imports the observability bootstrap first. With
 `useS2SEndpoint: true` and the app-only `tokenResolver`, OBS posts to
 `/observabilityService/tenants/{tenant}/otlp/agents/{agent}/traces?api-version=1`.
+Export is opt-in (`ENABLE_A365_OBSERVABILITY_EXPORTER=true`) and network-only.
+Leave the retired `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` switch unset; the sample rejects per-request token export.
 The resolver uses `AGENT365_OBS_TENANT_ID`, `AGENT365_OBS_AGENT_ID`,
 `AGENT365_OBS_BLUEPRINT_CLIENT_ID`, and `AGENT365_OBS_BLUEPRINT_CLIENT_SECRET`;
 `AGENT365_OBS_AGENT_ID` must be the actual agent instance client ID. Business MCP,
