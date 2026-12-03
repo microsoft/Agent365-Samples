@@ -462,25 +462,55 @@ class McpDiscoveryTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(environment_key=key), patch.dict(os.environ, {key: "Development"}), patch.object(
                 self.service._config_service, "_load_servers_from_manifest", return_value=[self.config],
             ):
-                await self.service.discover_servers(None, None, self.context, "explicit-static")
-                self.assertEqual(self.service._server_headers["mail"]["Authorization"], "Bearer process-mail")
+                if key == "ENVIRONMENT":
+                    await self.service.discover_servers(None, None, self.context, "explicit-static")
+                    self.assertEqual(self.service._server_headers["mail"]["Authorization"], "Bearer process-mail")
+                else:
+                    with self.assertRaisesRegex(ValueError, "outside Development"):
+                        await self.service.discover_servers(None, None, self.context, "explicit-static")
         self.auth.exchange_token.assert_not_awaited()
         for environment in ("", "Production"):
             with patch.dict(os.environ, {"ENVIRONMENT": environment}):
                 with self.assertRaisesRegex(ValueError, "outside Development"):
                     await self.service.discover_servers(None, None, self.context, "explicit-static")
 
-    async def test_environment_precedence_does_not_let_host_development_override_production(self):
+    async def test_environment_is_authoritative_over_other_runtime_settings(self):
         sdk = self.service._config_service
         with patch.dict(os.environ, {
             "PYTHON_ENVIRONMENT": "Production", "ENVIRONMENT": "Development",
-            "ASPNETCORE_ENVIRONMENT": "Development",
+            "ASPNETCORE_ENVIRONMENT": "Production", "DOTNET_ENVIRONMENT": "Production",
         }), patch.object(sdk, "_load_servers_from_gateway", AsyncMock(return_value=[])) as gateway, patch.object(
-            sdk, "_load_servers_from_manifest",
+            sdk, "_load_servers_from_manifest", return_value=[self.config],
         ) as manifest:
             await self.service.discover_servers(self.auth, "AGENTIC", self.context, "gateway-token")
-        gateway.assert_awaited_once()
-        manifest.assert_not_called()
+        gateway.assert_not_awaited()
+        manifest.assert_called_once()
+        for result in ([], RuntimeError("production gateway denied")):
+            with self.subTest(result=result), patch.dict(os.environ, {
+                "ENVIRONMENT": "Production", "PYTHON_ENVIRONMENT": "Development",
+                "ASPNETCORE_ENVIRONMENT": "Development", "DOTNET_ENVIRONMENT": "Development",
+            }), patch.object(
+                sdk, "_load_servers_from_gateway",
+                AsyncMock(side_effect=result) if isinstance(result, Exception)
+                else AsyncMock(return_value=result),
+            ) as gateway, patch.object(sdk, "_load_servers_from_manifest") as manifest:
+                if isinstance(result, Exception):
+                    with self.assertRaisesRegex(RuntimeError, "production gateway denied"):
+                        await self.service.discover_servers(self.auth, "AGENTIC", self.context, "gateway-token")
+                else:
+                    await self.service.discover_servers(self.auth, "AGENTIC", self.context, "gateway-token")
+                    self.assertEqual(self.service.get_server_count(), 0)
+                gateway.assert_awaited_once()
+                manifest.assert_not_called()
+
+    async def test_development_environment_is_trimmed_for_discovery(self):
+        sdk = self.service._config_service
+        with patch.dict(os.environ, {"ENVIRONMENT": "  Development \t"}), patch.object(
+            sdk, "_load_servers_from_manifest", return_value=[self.config],
+        ) as manifest, patch.object(sdk, "_load_servers_from_gateway", AsyncMock()) as gateway:
+            await self.service.discover_servers(None, None, self.context, "explicit-static")
+        manifest.assert_called_once()
+        gateway.assert_not_awaited()
 
     async def test_manifest_fallback_is_permitted_only_in_explicit_development(self):
         sdk = self.service._config_service

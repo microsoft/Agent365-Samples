@@ -263,6 +263,12 @@ The agent processes notification activities from the `agents` and `msteams` chan
 - **Email notifications**: Drafts a reply from untrusted email content with tools disabled; sender-authored instructions cannot authorize remote actions
 - **Word comment notifications**: Responds using notification metadata/comment text only; does not fetch the document or its contents
 
+Email, Word comments, and lifecycle notification text are untrusted data: every
+notification reply uses a tool-free kernel and cannot authorize MCP actions.
+Recognized `agent/notification` invokes are routed alongside message/event
+notifications and receive an invoke status response. Unrelated invokes and Teams
+activities are not interpreted as notifications.
+
 ## MCP Tooling Integration
 
 This sample uses MCP (Model Context Protocol) for Mail tools by default.
@@ -302,7 +308,10 @@ previous caller's token or retaining an expired Authorization header. Gateway
 discovery receives the SDK authorization context, preserves per-server headers,
 and exchanges a server-specific audience/scope token for manifest fallback.
 Development static tokens are accepted only with `ENVIRONMENT=Development`;
-optional `BEARER_TOKEN_<MCPSERVERNAME_UPPER>` overrides support per-server tokens.
+the host, agent, and discovery service share this whitespace-trimmed predicate.
+`PYTHON_ENVIRONMENT`, `ASPNETCORE_ENVIRONMENT`, and `DOTNET_ENVIRONMENT` cannot
+override it or enable local-manifest fallback in Production.
+Optional `BEARER_TOKEN_<MCPSERVERNAME_UPPER>` overrides support per-server tokens.
 
 ### Environment Variables for MCP
 

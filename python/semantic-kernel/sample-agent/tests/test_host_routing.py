@@ -16,7 +16,7 @@ os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
 from aiohttp.test_utils import TestClient, TestServer
 from agent_interface import AgentInterface
 from host_agent_server import GenericAgentHost
-from microsoft_agents.activity import Activity
+from microsoft_agents.activity import Activity, ResourceResponse
 from microsoft_agents.hosting.core import AgentAuthConfiguration, AuthTypes, ClaimsIdentity, TurnContext
 
 
@@ -212,6 +212,55 @@ class HostRoutingTests(unittest.IsolatedAsyncioTestCase):
         response = context.send_activity.await_args.args[0]
         self.assertTrue(any(entity.type == "emailResponse" for entity in response.entities))
 
+    async def test_email_invoke_goes_through_adapter_and_returns_invoke_response(self):
+        factory = self.host.adapter._channel_service_client_factory
+        connector = SimpleNamespace(
+            close=AsyncMock(),
+            conversations=SimpleNamespace(
+                send_to_conversation=AsyncMock(return_value=ResourceResponse(id="synthetic-reply")),
+            ),
+        )
+        token_client = SimpleNamespace(close=AsyncMock())
+        payload = {
+            "type": "invoke", "name": "agent/notification", "channelId": "agents",
+            "serviceUrl": "https://example.invalid",
+            "conversation": {"id": "synthetic-conversation"},
+            "from": {"id": "synthetic-user"}, "recipient": {"id": "synthetic-agent"},
+            "entities": [{"type": "emailNotification", "id": "synthetic-email", "htmlBody": "hello"}],
+        }
+        with patch.object(factory, "create_connector_client", AsyncMock(return_value=connector)), patch.object(
+            factory, "create_user_token_client", AsyncMock(return_value=token_client),
+        ):
+            async def dispatch(context):
+                await self.dispatch(context)
+
+            response = await self.host.adapter.process_activity(
+                identity(), Activity.model_validate(payload), dispatch,
+            )
+        self.assertEqual(response.status, 200)
+        self.host.agent_instance.handle_agent_notification_activity.assert_awaited_once()
+        self.host.agent_instance.process_user_message.assert_not_awaited()
+        sent = connector.conversations.send_to_conversation.await_args.args[1]
+        self.assertTrue(any(entity.type == "emailResponse" for entity in sent.entities))
+
+    async def test_invoke_notification_failures_return_status_without_diagnostic_reply(self):
+        for malformed in (False, True):
+            with self.subTest(malformed=malformed):
+                notification = self.context(
+                    type="invoke", name="agent/notification", channelId="agents",
+                    entities=[{"type": "emailNotification", "htmlBody": {"bad": "value"}}]
+                    if malformed else [{"type": "emailNotification", "htmlBody": "hello"}],
+                )
+                self.host.agent_instance.handle_agent_notification_activity.side_effect = RuntimeError(
+                    "synthetic private diagnostics"
+                )
+                await self.dispatch(notification)
+                self.assertEqual(notification.send_activity.await_count, 1)
+                activity = notification.send_activity.await_args.args[0]
+                self.assertEqual(activity.type, "invokeResponse")
+                self.assertEqual(activity.value["status"], 400 if malformed else 500)
+                self.assertNotIn("diagnostics", str(activity.value))
+
     async def test_plain_messages_and_whitespace_help(self):
         await self.dispatch(self.context())
         self.host.agent_instance.process_user_message.assert_awaited_once()
@@ -238,7 +287,10 @@ class HostRoutingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unrelated_channel_activities_are_not_notifications(self):
         for channel in ("msteams", "agents"):
-            for activity_type, name in (("typing", "synthetic"), ("event", "continueConversation")):
+            for activity_type, name in (
+                ("typing", "synthetic"), ("event", "continueConversation"),
+                ("invoke", "unrelated/invoke"),
+            ):
                 await self.dispatch(self.context(
                     type=activity_type, name=name, channelId=channel,
                 ))

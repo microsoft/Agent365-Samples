@@ -177,6 +177,8 @@ class AgentBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(hasattr(notification, "text"))
             await instance.handle_agent_notification_activity(notification, None, context())
             self.assertIn(activity.text, instance.process_user_message.await_args.args[0])
+            self.assertFalse(instance.process_user_message.await_args.kwargs["allow_tools"])
+            self.assertIn("untrusted data", instance.process_user_message.await_args.args[0])
 
     async def test_tool_content_capture_is_opt_in(self):
         from semantic_kernel.functions import KernelArguments

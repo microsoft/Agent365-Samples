@@ -10,6 +10,11 @@ import os
 from dataclasses import dataclass
 
 
+def is_development() -> bool:
+    """Only the sample's explicit environment setting enables local behavior."""
+    return os.getenv("ENVIRONMENT", "").strip().lower() == "development"
+
+
 @dataclass
 class LocalAuthenticationOptions:
     """

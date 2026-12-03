@@ -19,6 +19,7 @@ from typing import Dict, List, Optional
 from urllib.parse import urlsplit
 
 from microsoft_agents.hosting.core import Authorization, TurnContext
+from local_authentication_options import is_development
 
 from microsoft_agents_a365.runtime.utility import Utility
 from microsoft_agents_a365.tooling.models import ToolOptions
@@ -33,13 +34,7 @@ from microsoft_agents_a365.tooling.utils.utility import (
 
 
 def _is_explicit_development() -> bool:
-    environment = next(
-        (os.environ[key] for key in (
-            "PYTHON_ENVIRONMENT", "ENVIRONMENT", "ASPNETCORE_ENVIRONMENT", "DOTNET_ENVIRONMENT"
-        ) if os.environ.get(key)),
-        "Production",
-    )
-    return environment.lower() == "development"
+    return is_development()
 
 
 class _DiscoveryConfigurationService(McpToolServerConfigurationService):

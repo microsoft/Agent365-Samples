@@ -42,6 +42,7 @@ from microsoft_agents.activity import load_configuration_from_env, Activity
 # Import our agent base class
 from agent_interface import AgentInterface, check_agent_inheritance
 from turn_context_utils import extract_turn_context_details
+from local_authentication_options import is_development
 
 # Configure logging
 ms_agents_logger = logging.getLogger("microsoft_agents")
@@ -239,20 +240,23 @@ class GenericAgentHost:
                 
                 result = await self._validate_agent_and_setup_context(context)
                 if result is None:
-                    return
+                    return False
                 tenant_id, agent_id = result
 
                 await self._handle_notification_with_agent(context, notification_activity)
+                return True
 
             except Exception as e:
                 logger.error(f"❌ Notification error: {e}")
+                return False
         
         def notification_selector(context: TurnContext) -> bool:
             activity = context.activity
             channel = getattr(activity.channel_id, "channel", activity.channel_id)
-            if channel not in ("agents", "msteams") or activity.type not in (
-                "message", "event",
-            ):
+            supported_type = activity.type in ("message", "event") or (
+                activity.type == "invoke" and activity.name == "agent/notification"
+            )
+            if channel not in ("agents", "msteams") or not supported_type:
                 return False
             # The SDK wildcard selector accepts every activity on the channel.
             # Claim recognized notification envelopes even when malformed, so
@@ -266,6 +270,12 @@ class GenericAgentHost:
             )
 
         async def on_notification(context: TurnContext, state: TurnState):
+            async def invoke_response(status):
+                if context.activity.type == "invoke":
+                    await context.send_activity(Activity(
+                        type="invokeResponse", value={"status": status},
+                    ))
+
             try:
                 for entity in context.activity.entities or []:
                     model = {
@@ -277,18 +287,26 @@ class GenericAgentHost:
                 notification = AgentNotificationActivity(context.activity)
             except (ValueError, TypeError):
                 logger.warning("Dropping malformed notification payload")
+                await invoke_response(400)
                 return
             if notification.notification_type not in (
                 NotificationTypes.EMAIL_NOTIFICATION, NotificationTypes.WPX_COMMENT,
                 NotificationTypes.AGENT_LIFECYCLE,
             ):
                 logger.warning("Dropping unrecognized notification payload")
+                await invoke_response(400)
                 return
-            await handle_notification_common(context, state, notification)
+            succeeded = await handle_notification_common(context, state, notification)
+            await invoke_response(200 if succeeded else 500)
 
         self.agent_app.add_route(
-            notification_selector, on_notification,
+            lambda context: context.activity.type != "invoke" and notification_selector(context),
+            on_notification,
             rank=RouteRank.FIRST, **handler_config,
+        )
+        self.agent_app.add_route(
+            lambda context: context.activity.type == "invoke" and notification_selector(context),
+            on_notification, is_invoke=True, rank=RouteRank.FIRST, **handler_config,
         )
         
         logger.info("✅ Notification handlers registered for 'agents' and 'msteams' channels")
@@ -445,7 +463,7 @@ class GenericAgentHost:
 
     @staticmethod
     def _require_development():
-        if os.getenv("ENVIRONMENT", "").strip().lower() != "development":
+        if not is_development():
             raise ValueError(
                 "Anonymous hosting requires explicit ENVIRONMENT=Development; "
                 "production requires AUTH_HANDLER_NAME and service connection authentication"
