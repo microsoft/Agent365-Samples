@@ -75,8 +75,10 @@ async handleAgentMessageActivity(turnContext: TurnContext, state: TurnState): Pr
   }
 
   try {
-    const client: Client = await getClient();
-    const response = await client.invokeAgentWithScope(userMessage);
+    const response = await withTurnClient(
+      this.authorization, A365Agent.authHandlerName, turnContext,
+      client => client.invokeInferenceScope(userMessage), turnContext.activity.from?.name,
+    );
     await turnContext.sendActivity(response);
   } catch (error) {
     console.error('LLM query error:', error);
@@ -88,8 +90,8 @@ async handleAgentMessageActivity(turnContext: TurnContext, state: TurnState): Pr
 
 **Process Flow**:
 1. **Input Validation**: Checks for non-empty user message
-2. **Client Creation**: Gets a LangChain client with MCP tools
-3. **Message Processing**: Passes user input to agent with observability scope
+2. **Client Creation**: Registers MCP tools for this turn
+3. **Message Processing**: Runs inference and closes this turn's MCP sessions before sending the reply
 4. **Response**: Returns AI-generated response with telemetry tracking
 5. **Error Handling**: Provides user-friendly error messages
 
@@ -116,7 +118,6 @@ async handleAgentNotificationActivity(context: TurnContext, state: TurnState, ag
 
 #### A. Imports and Setup
 ```typescript
-import { ClientConfig } from '@langchain/mcp-adapters';
 import { McpToolRegistrationService } from '@microsoft/agents-a365-tooling-extensions-langchain';
 
 import {
@@ -133,47 +134,11 @@ const toolService = new McpToolRegistrationService();
 - **MCP Integration**: Initializes service for MCP tool servers
 - **A365 Extensions**: Uses Microsoft 365 tooling extensions for LangChain
 
-#### B. Client Factory Function
-```typescript
-export async function getClient(authorization: any, turnContext: TurnContext): Promise<Client> {
-  // Get Mcp Tools
-  let tools: DynamicStructuredTool[] = [];
+#### B. Turn-scoped MCP sessions
 
-  try {
-    const mcpClientConfig = {} as ClientConfig;
-    tools = await toolService.addMcpToolServers(
-      mcpClientConfig,
-      '',
-      authorization,
-      turnContext,
-      process.env.BEARER_TOKEN || "",
-    );
-  } catch (error) {
-    console.error('Error adding MCP tool servers:', error);
-  }
+[`withTurnClient`](src/client.ts) calls `addToolServersToAgent` with the current authorization, handler name, turn context, and optional development bearer token. It passes the **returned agent** to the callback, then awaits `closeToolServers` on that same agent in `finally`, even if inference fails. A registration failure is logged and the callback runs with the personalized agent without MCP tools.
 
-  // Create the model
-  const model = new ChatOpenAI({
-    model: "gpt-4o-mini",
-  });
-
-  // Create the agent
-  const agent = createAgent({
-    model: model,
-    tools: tools,
-    name: 'LangChain Agent',
-    includeAgentName: 'inline'
-  });
-
-  return new LangChainClient(agent);
-}
-```
-
-**LangChain Integration**:
-- **MCP Tools**: Loads tools from MCP tool servers dynamically
-- **Auth**: Uses `BEARER_TOKEN` for authentication
-- **OpenAI Model**: Configured for GPT-4o-mini
-- **Error Handling**: Gracefully handles tool loading failures
+The [email handler](src/agent.ts) retrieves the message and drafts its reply inside one callback. Closing after the first inference would invalidate its tools before the second call. Concurrent turns register and close their own agents independently.
 
 **Authentication Options**:
 
@@ -382,7 +347,7 @@ scope?.recordInputMessages([prompt]);
 ## 🛠️ Extension Points
 
 ### 1. Adding Custom Tools
-To add additional tools to the agent, extend the MCP configuration in `ToolingManifest.json` or programmatically add tools to the array in `client.ts`.
+For additional MCP servers, update `ToolingManifest.json`. For local tools, pass them to `createAgent` before registration. Do not copy the SDK-returned MCP tools into another array or retain them past the turn.
 
 ### 2. Enhanced Observability
 The observability scope can be extended with additional metrics:

@@ -35,5 +35,8 @@ jobs:
     - name: Build
       run: npm run build
 
+    - name: Verify turn-scoped MCP cleanup
+      run: node --test tests/turn-client.test.cjs
+
     - name: Check dev compiler startup
       run: npm exec -- ts-node -e "const ready = (value:string) => value; console.log(ready('dev compiler ready'))"
