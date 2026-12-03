@@ -39,9 +39,6 @@ dependencies = [
 ]
 requires-python = ">=3.11"
 
-[tool.uv]
-prerelease = "allow"
-
 [project.optional-dependencies]
 dev = [
     # For development and testing

@@ -42,7 +42,7 @@ from microsoft.opentelemetry.a365.core import BaggageBuilder
 from microsoft.opentelemetry.a365.core import InvokeAgentScope, InvokeAgentScopeDetails
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from opentelemetry.sdk.resources import Resource
-from observability_token_service import create_observability_token_resolver
+from observability_token_service import create_observability_token_resolver, prepare_trace_export
 
 # Notifications imports
 from microsoft_agents_a365.notifications.agent_notification import (
@@ -552,6 +552,7 @@ def create_and_run_host(agent_class: type[AgentInterface], *agent_args, observab
     # CrewAI's TracerProvider being set up before ours
     enable_observability = os.getenv("ENABLE_OBSERVABILITY", "true").lower() in ("true", "1", "yes")
     if enable_observability and not observability_configured:
+        prepare_trace_export()
         token_resolver = create_observability_token_resolver()
         service_name = os.getenv("OBSERVABILITY_SERVICE_NAME", DEFAULT_SERVICE_NAME)
         service_namespace = os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", DEFAULT_SERVICE_NAMESPACE)
@@ -562,6 +563,8 @@ def create_and_run_host(agent_class: type[AgentInterface], *agent_args, observab
             a365_exporter_disable_offline_storage=True,
             instrumentation_options={"openai_agents": {"enabled": False}},
             enable_console=token_resolver is None,
+            disable_logging=True,
+            disable_metrics=True,
             a365_cluster_category=os.getenv("PYTHON_ENVIRONMENT", "development"),
             resource=Resource.create({
                 "service.name": service_name,

@@ -7,6 +7,7 @@ import json
 import os
 from contextlib import nullcontext
 
+from agents import Agent, Runner, function_tool, set_trace_processors
 from dotenv import load_dotenv
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from microsoft.opentelemetry.a365.core import (
@@ -15,15 +16,18 @@ from microsoft.opentelemetry.a365.core import (
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 
-from observability_token_service import create_observability_token_resolver
+from observability_token_service import create_observability_token_resolver, prepare_trace_export
 
 load_dotenv()
 
 # A single provider owns both destinations and instruments installed frameworks.
+prepare_trace_export()
 token_resolver = create_observability_token_resolver()
 connection_string = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING")
 if not connection_string:
     raise SystemExit("Set APPLICATIONINSIGHTS_CONNECTION_STRING in .env (see README.md).")
+# The only trace destinations are Azure Monitor and optional Agent 365, not OpenAI.
+set_trace_processors([])
 use_microsoft_opentelemetry(
     enable_a365=True,
     a365_use_s2s_endpoint=True,
@@ -40,9 +44,6 @@ use_microsoft_opentelemetry(
 # ---------------------------------------------------------------------------
 # Build the tool-calling agent (auto-instrumented).
 # ---------------------------------------------------------------------------
-from agents import Agent, Runner, function_tool
-
-
 @function_tool
 def get_weather(city: str) -> str:
     """Return the current weather for ``city`` as a JSON string."""

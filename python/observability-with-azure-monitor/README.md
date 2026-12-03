@@ -82,6 +82,8 @@ The distro instruments the installed OpenAI Agents SDK; do not call a second ins
 
 ## Optional A365 S2S export
 
+The destinations here are Azure Monitor and optional Agent 365, not OTLP. Unset inherited `OTEL_EXPORTER_OTLP_ENDPOINT` and signal-specific `OTEL_EXPORTER_OTLP_*_ENDPOINT` settings before starting. To send traces to a collector, use the [OTLP sample](../observability-with-otlp).
+
 Azure Monitor/console-only operation needs no OBS credentials. Enable A365 with:
 
 ```dotenv

@@ -88,6 +88,8 @@ TAVILY_API_KEY=tvly-your-tavily-key
 
 ## Observability S2S export
 
+This sample does not also send traces to an OTLP collector. If the process inherits `OTEL_EXPORTER_OTLP_ENDPOINT` or a signal-specific `OTEL_EXPORTER_OTLP_*_ENDPOINT`, unset it before starting this sample. For an intentional collector destination, use the [OTLP sample](../../observability-with-otlp).
+
 A365 export is disabled by default. To send traces to Agent 365, set the dedicated OBS credentials and enable the exporter:
 
 ```dotenv

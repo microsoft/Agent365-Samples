@@ -38,7 +38,8 @@ def _configure_observability_early() -> bool:
         print("ℹ️ Observability disabled (ENABLE_OBSERVABILITY=false)")
         return False
 
-    from observability_token_service import create_observability_token_resolver
+    from observability_token_service import create_observability_token_resolver, prepare_trace_export
+    prepare_trace_export()
     token_resolver = create_observability_token_resolver()
     try:
         # Import and configure observability FIRST
@@ -55,6 +56,8 @@ def _configure_observability_early() -> bool:
             a365_exporter_disable_offline_storage=True,
             instrumentation_options={"openai_agents": {"enabled": False}},
             enable_console=token_resolver is None,
+            disable_logging=True,
+            disable_metrics=True,
             a365_cluster_category=os.getenv("PYTHON_ENVIRONMENT", "development"),
             resource=Resource.create({
                 "service.name": service_name,

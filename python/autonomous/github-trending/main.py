@@ -102,7 +102,6 @@ def _resolve_observability_token(agent_id: str, tenant_id: str) -> str:
 
 use_microsoft_opentelemetry(
     enable_a365=A365_ENABLED,
-    enable_console=not A365_ENABLED,
     enable_azure_monitor=False,
     a365_use_s2s_endpoint=True,
     a365_exporter_disable_offline_storage=True,

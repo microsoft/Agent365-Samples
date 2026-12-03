@@ -35,9 +35,6 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["."]
 
-[tool.uv]
-prerelease = "allow"
-
 [dependency-groups]
 dev = [
     "pytest>=8.0",

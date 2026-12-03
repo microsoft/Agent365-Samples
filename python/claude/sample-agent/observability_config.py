@@ -14,7 +14,7 @@ import os
 
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from opentelemetry.sdk.resources import Resource
-from observability_token_service import create_observability_token_resolver
+from observability_token_service import create_observability_token_resolver, prepare_trace_export
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,7 @@ def _initialize_observability_once() -> bool:
         logger.debug("Observability already configured, skipping")
         return True
 
+    prepare_trace_export()
     token_resolver = create_observability_token_resolver()
     try:
         use_microsoft_opentelemetry(
@@ -39,6 +40,8 @@ def _initialize_observability_once() -> bool:
             a365_exporter_disable_offline_storage=True,
             instrumentation_options={"openai_agents": {"enabled": False}},
             enable_console=token_resolver is None,
+            disable_logging=True,
+            disable_metrics=True,
             resource=Resource.create({
                 "service.name": os.getenv("OBSERVABILITY_SERVICE_NAME", "claude-sample-agent"),
                 "service.namespace": os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "agent365-samples"),

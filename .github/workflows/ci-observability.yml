@@ -26,7 +26,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install --pre -e "./python/openai/sample-agent[dev]"
+        pip install -e "./python/openai/sample-agent[dev]"
         pip install requests
 
     - name: Run observability tests

@@ -35,6 +35,8 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 ## Observability S2S export
 
+This sample does not also send traces to an OTLP collector. If the process inherits `OTEL_EXPORTER_OTLP_ENDPOINT` or a signal-specific `OTEL_EXPORTER_OTLP_*_ENDPOINT`, unset it before starting this sample. For an intentional collector destination, use the [OTLP sample](../../observability-with-otlp).
+
 OBS attribution uses `recipient.agentic_app_id`, or the explicitly configured
 `AGENT365_OBS_AGENT_ID` when instance metadata is absent. It never treats the
 agent-user object ID as the application client ID. Business authentication and

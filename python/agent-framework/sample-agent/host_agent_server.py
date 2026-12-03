@@ -78,7 +78,6 @@ def create_and_run_host(
         a365_use_s2s_endpoint=True,
         a365_exporter_disable_offline_storage=True,
         instrumentation_options={"openai_agents": {"enabled": False}},
-        enable_console=token_resolver is None,
         a365_token_resolver=token_resolver,
         resource=Resource.create({
             "service.name": os.getenv("OBSERVABILITY_SERVICE_NAME", "agent-framework-sample"),

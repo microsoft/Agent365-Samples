@@ -9,7 +9,6 @@ dependencies = [
     "langchain-openai>=0.3.0",
     "langchain-core>=0.3.0",
     "opentelemetry-sdk>=1.27.0",
-    "opentelemetry-exporter-otlp-proto-grpc>=1.27.0",
     "microsoft-opentelemetry==1.6.0",
     "python-dotenv>=1.0.0",
 ]

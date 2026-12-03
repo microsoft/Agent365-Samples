@@ -22,11 +22,12 @@ from microsoft.opentelemetry.a365.core import (
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 
-from observability_token_service import create_observability_token_resolver
+from observability_token_service import create_observability_token_resolver, prepare_trace_export
 
 load_dotenv()
 
 # A single provider owns both destinations and instruments installed frameworks.
+prepare_trace_export(allow_otlp=True)
 token_resolver = create_observability_token_resolver()
 use_microsoft_opentelemetry(
     enable_a365=True,

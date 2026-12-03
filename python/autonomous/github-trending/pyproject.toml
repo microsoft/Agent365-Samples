@@ -15,9 +15,6 @@ dependencies = [
     "microsoft-opentelemetry==1.6.0",
 ]
 
-[tool.uv]
-prerelease = "allow"
-
 [tool.hatch.build.targets.wheel]
 packages = ["."]
 
