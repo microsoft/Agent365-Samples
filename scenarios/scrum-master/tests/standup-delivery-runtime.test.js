@@ -20,9 +20,19 @@ async function withModule(file, mocks, run) {
 
 function storage() {
     const rows = new Map();
+    const documents = new Map();
     const copy = value => structuredClone(value);
     const sp = {
         rows,
+        saveStandupSnapshot: async content => {
+            const id = `snapshot-${documents.size}`;
+            documents.set(id, content);
+            return JSON.stringify({ kind: 'standup-snapshot-v1', driveId: 'offline', itemId: id });
+        },
+        loadStandupSnapshot: async stored => {
+            const value = JSON.parse(stored);
+            return value.kind === 'standup-snapshot-v1' ? JSON.parse(documents.get(value.itemId)) : value;
+        },
         findByTitle: async (list, title) => copy(rows.get(`${list}:${title}`) ?? null),
         findByField: async (list, field, value) => copy([...rows.entries()]
             .filter(([key, row]) => key.startsWith(`${list}:`) && row.fields[field] === value).map(([, row]) => row)),
@@ -98,6 +108,193 @@ const accepted = async logic => {
     await logic({ sendActivity: async () => {} });
     return { ok: true };
 };
+
+function graphStorage() {
+    const rows = new Map(), documents = new Map(), writes = [];
+    let sequence = 0;
+    const state = { failUpload: false, failRead: false };
+    const copy = value => structuredClone(value);
+    const validate = fields => {
+        for (const value of Object.values(fields)) {
+            if (typeof value === 'string' && value.length > 63_999) throw new Error('SharePoint text column limit exceeded');
+        }
+    };
+    const graph = {
+        api(endpoint) {
+            const list = endpoint.match(/\/lists\/SMA_(\w+)\/items/);
+            const item = endpoint.match(/\/items\/([^/?]+)/);
+            const document = endpoint.match(/\/drives\/snapshots\/items\/([^/]+)\/content/);
+            return {
+                header() { return this; },
+                responseType() { return this; },
+                get: async () => {
+                    if (document) {
+                        if (state.failRead) throw new Error('Snapshot read unavailable');
+                        const content = documents.get(decodeURIComponent(document[1]));
+                        if (content === undefined) throw new Error('Snapshot document not found');
+                        return content;
+                    }
+                    if (endpoint.endsWith('/drives')) return { value: [{ id: 'snapshots', name: 'SprintReports' }] };
+                    if (!list) return { id: 'site' };
+                    if (item) return { ...copy(rows.get(`${list[1]}:${item[1]}`)), eTag: 'offline-etag' };
+                    const filter = new URLSearchParams(endpoint.split('?')[1]).get('$filter');
+                    const match = filter?.match(/^fields\/(\w+) eq '(.*)'$/);
+                    return { value: copy([...rows.entries()].filter(([key, row]) => key.startsWith(`${list[1]}:`) &&
+                        (!match || row.fields[match[1]] === match[2].replace(/''/g, "'"))).map(([, row]) => row)) };
+                },
+                post: async ({ fields }) => {
+                    validate(fields);
+                    const unique = fields.RunKey ? 'RunKey' : fields.DeliveryKey ? 'DeliveryKey' : null;
+                    if (unique && [...rows.entries()].some(([key, row]) => key.startsWith(`${list[1]}:`) &&
+                        row.fields[unique] === fields[unique])) throw new Error('Duplicate unique key');
+                    const row = { id: String(++sequence), fields: copy(fields) };
+                    rows.set(`${list[1]}:${row.id}`, row);
+                    writes.push({ type: 'row', list: list[1], fields: copy(fields) });
+                    return copy(row);
+                },
+                update: async fields => {
+                    validate(fields);
+                    Object.assign(rows.get(`${list[1]}:${item[1]}`).fields, copy(fields));
+                },
+                put: async bytes => {
+                    if (state.failUpload) throw new Error('Snapshot upload unavailable');
+                    const id = `document-${++sequence}`;
+                    const content = bytes.toString('utf8');
+                    documents.set(id, content);
+                    writes.push({ type: 'document', endpoint, content });
+                    return { id };
+                },
+            };
+        },
+    };
+    return { graph, rows, documents, writes, state };
+}
+
+async function withLiveSharePoint(store, run) {
+    return withModule('../src/services/sharepoint', {
+        '../config': {
+            getJiraMode: () => 'live',
+            getSharePointConfig: () => ({ siteUrl: 'https://example.test/sites/scrum', listsPrefix: 'SMA_' }),
+        },
+        './graph': { getGraphClient: () => store.graph },
+    }, run);
+}
+
+test('large Unicode sprint snapshots use documents before claiming and restore losslessly after restart', async () => {
+    const store = graphStorage();
+    await withLiveSharePoint(store, async sp => {
+        let failing = true;
+        const f = fixture(async (user, logic) => {
+            if (failing && user === 'user-9') return { ok: false, error: 'Offline connector failure' };
+            await logic({ sendActivity: async activity => {
+                assert.ok(Buffer.byteLength(JSON.stringify(activity), 'utf8') < 90_000);
+            } });
+            return { ok: true };
+        }, sp);
+        const template = f.issues[0];
+        f.members.splice(0, f.members.length);
+        f.issues.splice(0, f.issues.length);
+        for (let person = 0; person < 10; person++) {
+            const user = `user-${person}`;
+            f.members.push({
+                AadObjectId: user, JiraAccountId: user, Title: `Developer ${person}`,
+                conversationReference: { conversation: { id: user, conversationType: 'personal' } },
+            });
+            for (let task = 0; task < 10; task++) f.issues.push({
+                ...template, id: `${person}-${task}`, key: `WORK-${person * 10 + task}`,
+                summary: '\u6f22\u5b57'.repeat(120), url: `https://example.test/jira/${'project-'.repeat(15)}${person}-${task}`,
+                assignee: { accountId: user, displayName: `Developer ${person}`, emailAddress: `developer-${person}@example.test` },
+            });
+        }
+        const frozen = JSON.parse(JSON.stringify(f.issues));
+        const id = sessions.makeStandupId(f.id);
+        try {
+            await f.run(async standup => {
+                await assert.rejects(standup.triggerStandup({ source: 'http' }), /fan-out incomplete/);
+                const row = [...store.rows.values()].find(row => row.fields.RunKey === id);
+                assert.ok(row);
+                assert.ok(row.fields.FanoutSnapshot.length < 1_000);
+                const snapshot = store.documents.get(JSON.parse(row.fields.FanoutSnapshot).itemId);
+                assert.ok(snapshot.length > 63_999, `Snapshot was only ${snapshot.length} characters`);
+                assert.deepEqual(JSON.parse(snapshot).itemsByAssignee.flatMap(([, issues]) => issues), frozen);
+                assert.equal(store.writes[0].type, 'document');
+                assert.equal(store.writes[1].list, 'StandupSessions');
+                sessions.removeSession(id);
+            }, { '../cards/standup-request.card': require('../src/cards/standup-request.card') });
+            failing = false;
+            f.issues[0].summary = 'Changed Jira data must not replace the frozen snapshot';
+            await f.run(async standup => {
+                const result = await standup.triggerStandup({ source: 'http' });
+                assert.equal(result.sentTo, 10);
+                assert.equal(f.attempts.filter(user => user === 'user-0').length, 1);
+                assert.equal(f.attempts.filter(user => user === 'user-9').length, 2);
+                assert.deepEqual([...sessions.getSession(id).itemsByAssignee.values()].flat(), frozen);
+            }, { '../cards/standup-request.card': require('../src/cards/standup-request.card') });
+        } finally { f.cleanup(); }
+    });
+});
+
+test('snapshot storage failures stop fan-out and do not install an unrecoverable run', async () => {
+    const store = graphStorage();
+    await withLiveSharePoint(store, async sp => {
+        const f = fixture((_user, logic) => accepted(logic), sp);
+        const id = sessions.makeStandupId(f.id);
+        try {
+            store.state.failUpload = true;
+            await f.run(async standup => {
+                await assert.rejects(standup.triggerStandup({ source: 'http' }), /Snapshot upload unavailable/);
+                assert.equal(store.rows.size, 0);
+                assert.deepEqual(f.attempts, []);
+            });
+            store.state.failUpload = false;
+            await f.run(async standup => { await standup.triggerStandup({ source: 'http' }); });
+            sessions.removeSession(id);
+            store.state.failRead = true;
+            await f.run(async standup => {
+                await assert.rejects(standup.triggerStandup({ source: 'http' }), /Snapshot read unavailable/);
+                assert.equal(sessions.getSession(id), undefined);
+                assert.deepEqual(f.attempts, ['a', 'b']);
+            });
+            store.state.failRead = false;
+            const documentId = [...store.documents.keys()][0];
+            const original = store.documents.get(documentId);
+            for (const content of ['{broken', '{"sprintName":42}']) {
+                store.documents.set(documentId, content);
+                await f.run(async standup => {
+                    await assert.rejects(standup.triggerStandup({ source: 'http' }));
+                    assert.equal(sessions.getSession(id), undefined);
+                    assert.deepEqual(f.attempts, ['a', 'b']);
+                });
+            }
+            store.documents.set(documentId, original);
+            // Legacy rows remain readable without document access or a migration.
+            const row = [...store.rows.values()].find(row => row.fields.RunKey === id);
+            row.fields.FanoutSnapshot = original;
+            store.state.failRead = true;
+            await f.run(async standup => {
+                const result = await standup.triggerStandup({ source: 'http' });
+                assert.equal(result.sentTo, 2);
+                assert.equal(sessions.getSession(id).itemsByAssignee.size, 2);
+            });
+        } finally { f.cleanup(); }
+    });
+});
+
+test('competing document uploads retain independent snapshots rather than overwriting a daily filename', async () => {
+    const store = graphStorage();
+    await withLiveSharePoint(store, async sp => {
+        const snapshots = [
+            JSON.stringify({ sprintName: 'First', itemsByAssignee: [], unreachable: [] }),
+            JSON.stringify({ sprintName: '\u6f22\u5b57', itemsByAssignee: [], unreachable: [] }),
+        ];
+        const references = await Promise.all(snapshots.map(snapshot => sp.saveStandupSnapshot(snapshot)));
+        const uploads = store.writes.filter(write => write.type === 'document');
+        assert.equal(new Set(uploads.map(upload => upload.endpoint)).size, 2);
+        for (const [index, reference] of references.entries()) {
+            assert.deepEqual(await sp.loadStandupSnapshot(reference), JSON.parse(snapshots[index]));
+        }
+    });
+});
 
 function deferred() {
     let resolve;

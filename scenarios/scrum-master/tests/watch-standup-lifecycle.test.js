@@ -57,6 +57,8 @@ async function withStandup(overrides, run) {
             getScheduleConfig: () => ({ timezone: 'UTC', cutoffHours: 0 }),
         },
         '../services/sharepoint': {
+            saveStandupSnapshot: async content => content,
+            loadStandupSnapshot: async content => JSON.parse(content),
             createItem: async () => ({ id: 'response' }),
             claimStandupSession: async fields => ({ id: 'session', fields }),
             findByTitle: async () => null,

@@ -222,7 +222,11 @@ Existing sites require a paused-worker `npm run setup:sharepoint` migration.
 Uncertain sends remain claimed; inspect Teams before marking them delivered or
 returning them to pending. Forced alerts use distinct UUID-suffixed keys.
 Live standup startup checks existing SharePoint session records, then inserts
-an indexed unique `RunKey` with a frozen assignment snapshot before fan-out.
+an indexed unique `RunKey` after uploading a uniquely named frozen assignment
+snapshot JSON document to `SprintReports`, before fan-out. `FanoutSnapshot` stores
+only the versioned drive/item reference, keeping large sprints out of SharePoint's
+size-limited text fields. Existing inline snapshots still restore without migration.
+Upload and recovery read/validation failures propagate without sending cards.
 `SMA_StandupDeliveries` conditionally claims each recipient before sending;
 confirmed failures return HTTP 500 and remain pending for retries, while
 sent/claimed/uncertain rows are not replayed. Mock blocker notifications use the

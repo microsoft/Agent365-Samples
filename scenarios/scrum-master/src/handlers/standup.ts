@@ -33,6 +33,8 @@ import {
     findByField,
     findByTitle,
     updateItem,
+    saveStandupSnapshot,
+    loadStandupSnapshot,
 } from '../services/sharepoint';
 import { getJiraClient, JiraIssue } from '../services/jira';
 import {
@@ -277,6 +279,9 @@ async function startStandup(opts: StandupTriggerOptions): Promise<StandupTrigger
 
     const nowUtc = new Date();
     const cutoffUtc = new Date(nowUtc.getTime() + schedule.cutoffHours * 3600_000);
+    const snapshotReference = await saveStandupSnapshot(JSON.stringify({
+        sprintName: sprint.name, itemsByAssignee: Array.from(itemsByAssignee), unreachable: Array.from(unreachable),
+    }));
 
     // The unique daily RunKey insert is the cross-worker claim before fan-out.
     const claimed = await claimStandupSession<StandupSessionFields>({
@@ -287,9 +292,7 @@ async function startStandup(opts: StandupTriggerOptions): Promise<StandupTrigger
         State: 'open',
         ExpectedResponders: JSON.stringify(Array.from(expectedResponders)),
         InitiatedByAadId: opts.initiatedByAadId ?? '',
-        FanoutSnapshot: JSON.stringify({
-            sprintName: sprint.name, itemsByAssignee: Array.from(itemsByAssignee), unreachable: Array.from(unreachable),
-        }),
+        FanoutSnapshot: snapshotReference,
     });
     if (!claimed) {
         const note = `Standup ${standupId} has already been started or completed today.`;
@@ -351,7 +354,7 @@ async function loadStandup(standupId: string): Promise<StandupSession | undefine
     if (getJiraMode() === 'mock' || getCompletedSession(standupId)) return;
     const row = await findByTitle<StandupSessionFields>('standupSessions', standupId);
     if (!row || row.fields.State !== 'open' || !row.fields.FanoutSnapshot) return;
-    const snapshot = standupSnapshotSchema.parse(JSON.parse(row.fields.FanoutSnapshot));
+    const snapshot = standupSnapshotSchema.parse(await loadStandupSnapshot(row.fields.FanoutSnapshot));
     const expected = Array.from(new Map(snapshot.itemsByAssignee).keys());
     if (row.fields.Title !== standupId || String(Number(row.fields.SprintId)) !== standupId.split('#')[0] ||
         !Number.isFinite(Date.parse(row.fields.CutoffUtc)) ||

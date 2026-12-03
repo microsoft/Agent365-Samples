@@ -74,7 +74,7 @@ summarise" state machine.
 | `State` | text | `open` \| `summarized` \| `archived` |
 | `ExpectedResponders` | note | JSON array of AAD ids the DMs were sent to |
 | `InitiatedByAadId` | text | Who triggered the standup (SM or timer identity) |
-| `FanoutSnapshot` | note | Frozen sprint name, per-assignee Jira items and initially unreachable ids; restores open runs after restart |
+| `FanoutSnapshot` | note | Versioned JSON document reference (`kind`, `driveId`, `itemId`); legacy inline snapshot JSON remains readable |
 
 **Existing-list migration:** pause all agent workers, then run
 `npm run setup:sharepoint` against the intended live site. Before changing
@@ -200,12 +200,29 @@ Subject-matter experts the chase flow uses to find an unblock helper. Seeded by
 
 ## Document library
 
-### `SprintReports` (optional)
+### `SprintReports`
 
-Historical archive of sprint-close reports as markdown files. The current sample
-posts reports inline to the configured channel — the doc library is provisioned by
-`setup-sharepoint.ts` and left for consumers who want to move report output
-off-channel.
+Required for new live standup snapshots. `setup-sharepoint.ts` provisions it.
+Each run creation attempt uploads its frozen sprint name, per-assignee issues and
+initially unreachable ids as `standup-snapshot-<UUID>.json` before claiming the run
+or sending cards. The session's `FanoutSnapshot` holds a small reference:
+
+```json
+{"kind":"standup-snapshot-v1","driveId":"<drive-id>","itemId":"<item-id>"}
+```
+
+Documents avoid SharePoint's 63,999-character multi-line text-column limit without
+truncating assignments or Unicode text. Unique filenames prevent competing workers
+from overwriting a claimed run's snapshot. Restoration reads the referenced
+document and validates the full snapshot; missing/unreadable/invalid content fails
+explicitly without replaying delivery. Older inline JSON snapshots require no
+migration and still restore.
+
+Do not delete or edit snapshots referenced by retained sessions. Uploads left
+unreferenced by failed/competing creation attempts can be removed only after
+checking all session references and ensuring those creation attempts have ended.
+The library can also archive markdown reports, but the current sample posts
+sprint-close reports inline rather than uploading them.
 
 ## Provisioning
 

@@ -290,6 +290,10 @@ All three accept the `x-internal-token` header (must match a configured `INTERNA
 
 Fires today's standup. Live mode inserts a unique SharePoint `RunKey`
 (`<sprintId>#<UTC-date>`) with a frozen assignment snapshot before fan-out.
+New snapshots are JSON documents in the existing `SprintReports` library;
+`FanoutSnapshot` stores only the versioned drive/item reference, not the full
+JSON in a size-limited text column. Existing inline snapshots remain readable.
+The document upload must succeed before the run is claimed or any card is sent.
 Each reachable member has a unique `SMA_StandupDeliveries.DeliveryKey`.
 Request failures return HTTP 500 until all reachable members have confirmed
 delivery. Daily retries and `/standup retry <standupId>` resume only pending
@@ -391,7 +395,8 @@ Live operations claim SharePoint records before sending external side effects.
 Do not delete or reset a claim merely because a timer/card action was retried.
 
 - **Standup creation:** `SMA_StandupSessions.RunKey` is indexed and unique
-  (`<sprintId>#<UTC yyyy-mm-dd>`). The frozen `FanoutSnapshot` preserves assignments
+  (`<sprintId>#<UTC yyyy-mm-dd>`). `FanoutSnapshot` references a uniquely named
+  JSON document in `SprintReports` that preserves assignments
   for an open run. `SMA_StandupDeliveries` tracks each reachable member with a unique
   `<standupId>#<UserAadId>` key: `pending` is retryable, `claimed` prevents competing
   sends, and `sent` blocks repeat delivery. Failures before sending or confirmed
@@ -407,6 +412,12 @@ Do not delete or reset a claim merely because a timer/card action was retried.
   then enforces indexed uniqueness. Duplicate/mismatched legacy keys fail
   migration without modifying records; review and reconcile them manually.
   Setup also adds `FanoutSnapshot` and provisions the new delivery list.
+  Keep the `SprintReports` library available: it now stores snapshot documents
+  even though reports are sent inline. No new column migration is needed for
+  document references; existing inline snapshots still restore. Do not edit or
+  delete documents referenced by retained runs. A failed/competing run creation
+  can leave an unreferenced upload; remove it only after confirming no session
+  references it and no creation attempt remains in flight.
   Resume workers only after successful migration. No live setup is implied by
   building or testing this sample.
 - **Sprint close:** `SMA_SprintReportsDelivery.DeliveryKey` is unique and indexed

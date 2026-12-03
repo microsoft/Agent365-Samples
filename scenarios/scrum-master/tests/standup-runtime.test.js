@@ -6,6 +6,13 @@ const test = require('node:test');
 const Module = require('node:module');
 
 async function withModule(file, stubs, run) {
+    if (file.endsWith('/handlers/standup') && stubs['../services/sharepoint']) {
+        stubs['../services/sharepoint'] = {
+            saveStandupSnapshot: async content => content,
+            loadStandupSnapshot: async content => JSON.parse(content),
+            ...stubs['../services/sharepoint'],
+        };
+    }
     if (file.endsWith('/handlers/standup') && !stubs['../services/standup-delivery']) {
         stubs['../services/standup-delivery'] = { deliverStandupRequest: async (_id, _user, send) => {
             const result = await send(() => {}, () => {});

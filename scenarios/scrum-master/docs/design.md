@@ -587,7 +587,12 @@ also model-driven and is never used for inbound email.
 ## 9. Concurrency, idempotency, and dedup
 
 - **Request fan-out is resumable.** A frozen assignment snapshot is persisted
-  with the unique daily run before sending. Each reachable member has a unique
+  as a uniquely named JSON document in `SprintReports` before claiming the daily
+  run or sending. The run's `FanoutSnapshot` stores a versioned drive/item reference,
+  avoiding the SharePoint text-column limit; legacy inline snapshots remain readable.
+  Failed document uploads stop creation. Missing or invalid documents stop recovery
+  explicitly. Competing attempts cannot overwrite one another's snapshot.
+  Each reachable member has a unique
   delivery row conditionally claimed before sending. Confirmed failures remain
   pending and return HTTP 500; retries resume only those members, also after restart.
   Sent rows are not replayed. Claimed/uncertain sends require operator verification,

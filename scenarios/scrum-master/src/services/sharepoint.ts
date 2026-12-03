@@ -15,6 +15,8 @@
 
 import { getGraphClient } from './graph';
 import { getSharePointConfig, getJiraMode } from '../config';
+import { randomUUID } from 'crypto';
+import { ResponseType } from '@microsoft/microsoft-graph-client';
 
 export const LIST_NAMES = {
     teamMembers: 'TeamMembers',
@@ -289,20 +291,67 @@ export async function claimSprintRisk<T extends object>(
 
 // --- Doc library upload --------------------------------------------------
 
+const mockSnapshotDocuments = new Map<string, string>();
+
+async function getDocumentDriveId(): Promise<string> {
+    const graph = getGraphClient();
+    const siteId = await getSiteId();
+    const driveResp = await graph.api(`/sites/${siteId}/drives`).get();
+    const drive = (driveResp.value ?? []).find((d: { name: string }) => d.name === DOC_LIBRARY_NAME);
+    if (!drive?.id) {
+        throw new Error(`Doc library ${DOC_LIBRARY_NAME} not found. Run npm run setup:sharepoint.`);
+    }
+    return drive.id;
+}
+
+/** Unique filenames keep competing run creators from overwriting the winner's snapshot. */
+export async function saveStandupSnapshot(snapshot: string): Promise<string> {
+    const filename = `standup-snapshot-${randomUUID()}.json`;
+    if (getJiraMode() === 'mock') {
+        mockSnapshotDocuments.set(filename, snapshot);
+        return JSON.stringify({ kind: 'standup-snapshot-v1', driveId: 'mock', itemId: filename });
+    }
+    const driveId = await getDocumentDriveId();
+    const uploaded = await getGraphClient()
+        .api(`/drives/${encodeURIComponent(driveId)}/root:/${filename}:/content`)
+        .put(Buffer.from(snapshot, 'utf8'));
+    if (typeof uploaded?.id !== 'string' || !uploaded.id) {
+        throw new Error('SharePoint did not return a snapshot document id; standup fan-out was not started.');
+    }
+    return JSON.stringify({ kind: 'standup-snapshot-v1', driveId, itemId: uploaded.id });
+}
+
+export async function loadStandupSnapshot(stored: string): Promise<unknown> {
+    const value: unknown = JSON.parse(stored);
+    // Existing open runs keep their original inline snapshot.
+    if (typeof value !== 'object' || value === null || !('kind' in value)) return value;
+    if (value.kind !== 'standup-snapshot-v1' ||
+        !('driveId' in value) || typeof value.driveId !== 'string' || !value.driveId ||
+        !('itemId' in value) || typeof value.itemId !== 'string' || !value.itemId) {
+        throw new Error('Invalid standup snapshot document reference; inspect SharePoint before recovery.');
+    }
+    let content: unknown;
+    if (getJiraMode() === 'mock') {
+        content = mockSnapshotDocuments.get(value.itemId);
+    } else {
+        content = await getGraphClient()
+            .api(`/drives/${encodeURIComponent(value.driveId)}/items/${encodeURIComponent(value.itemId)}/content`)
+            .responseType(ResponseType.TEXT)
+            .get();
+    }
+    if (typeof content !== 'string') throw new Error('Standup snapshot document is missing or is not text.');
+    return JSON.parse(content);
+}
+
 export async function uploadReportMarkdown(
     filename: string,
     markdown: string,
 ): Promise<{ webUrl: string; id: string }> {
-    const siteId = await getSiteId();
     const graph = getGraphClient();
-    const driveResp = await graph.api(`/sites/${siteId}/drives`).get();
-    const drive = (driveResp.value ?? []).find((d: any) => d.name === DOC_LIBRARY_NAME);
-    if (!drive) {
-        throw new Error(`Doc library ${DOC_LIBRARY_NAME} not found. Run npm run setup:sharepoint.`);
-    }
+    const driveId = await getDocumentDriveId();
     const buffer = Buffer.from(markdown, 'utf-8');
     const uploaded = await graph
-        .api(`/drives/${drive.id}/root:/${encodeURIComponent(filename)}:/content`)
+        .api(`/drives/${driveId}/root:/${encodeURIComponent(filename)}:/content`)
         .put(buffer);
     return { webUrl: uploaded.webUrl, id: uploaded.id };
 }
