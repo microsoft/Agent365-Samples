@@ -54,12 +54,7 @@ from microsoft_agents_a365.notifications.agent_notification import (
 )
 from microsoft_agents_a365.notifications import EmailResponse, NotificationTypes
 
-# Observability imports (optional)
-try:
-    from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
-    OBSERVABILITY_AVAILABLE = True
-except ImportError:
-    OBSERVABILITY_AVAILABLE = False
+from microsoft.opentelemetry.a365.core import BaggageBuilder
 
 # Load configuration
 load_dotenv()
@@ -242,15 +237,8 @@ class GenericAgentHost:
                     return
                 tenant_id, agent_id = result
 
-                if OBSERVABILITY_AVAILABLE:
-                    with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
-                        await self._handle_notification_with_agent(
-                            context, notification_activity
-                        )
-                else:
-                    await self._handle_notification_with_agent(
-                        context, notification_activity
-                    )
+                with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
+                    await self._handle_notification_with_agent(context, notification_activity)
 
             except Exception as e:
                 logger.error(f"❌ Notification error: {e}")

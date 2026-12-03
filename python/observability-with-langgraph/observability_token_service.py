@@ -258,7 +258,7 @@ class ObservabilityTokenResolver:
 def create_observability_token_resolver(*, enabled=None):
     """Validate config at startup; acquire only when the exporter needs a token."""
     if enabled is None:
-        enabled = os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false").lower() in (
+        enabled = os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false").strip().lower() in (
             "true", "1", "yes", "on",
         )
     return ObservabilityTokenResolver.from_environment() if enabled else None

@@ -178,24 +178,17 @@ class GenericAgentHost:
 ### 5. Observability Configuration
 
 ```python
-def _setup_observability(self):
-    """Configure Microsoft Agent 365 observability"""
-    from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import Agent365ExporterOptions
-    from observability_token_service import create_observability_token_resolver
-    self.token_resolver = create_observability_token_resolver()
-    # Step 1: Configure with service information
-    status = configure(
-        service_name=os.getenv("OBSERVABILITY_SERVICE_NAME", "sample-agent"),
-        service_namespace=os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "agent365"),
-        exporter_options=Agent365ExporterOptions(
-            use_s2s_endpoint=True,
-            token_resolver=self.token_resolver,
-        ),
-    )
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from observability_token_service import create_observability_token_resolver
 
-    # Step 2: Enable framework-specific instrumentation
-    OpenAIAgentsTraceInstrumentor().instrument()
-
+token_resolver = create_observability_token_resolver()
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_use_s2s_endpoint=True,
+    a365_token_resolver=token_resolver,
+    a365_exporter_disable_offline_storage=True,
+    enable_console=token_resolver is None,
+)
 ```
 
 When the A365 exporter is enabled, the sample-local resolver validates dedicated
@@ -207,30 +200,11 @@ validated only when `ENABLE_A365_OBSERVABILITY_EXPORTER` enables A365 HTTP expor
 
 ### 6. MCP Server Setup
 
+The OpenAI sample creates a new MCP registration service and agent clone for each turn. The same turn's agent is used for model calls and notification replies. This prevents one user's tool connections being used by another; cleanup runs even if the request fails.
+
 ```python
-async def setup_mcp_servers(self, auth: Authorization, auth_handler_name: str,
-                            context: TurnContext):
-    """Set up MCP server connections"""
-    # Priority 1: Bearer token from config (development)
-    if self.auth_options.bearer_token:
-        self.agent = await self.tool_service.add_tool_servers_to_agent(
-            agent=self.agent,
-            auth=auth,
-            auth_handler_name=auth_handler_name,
-            context=context,
-            auth_token=self.auth_options.bearer_token,
-        )
-    # Priority 2: Auth handler (production)
-    elif auth_handler_name:
-        self.agent = await self.tool_service.add_tool_servers_to_agent(
-            agent=self.agent,
-            auth=auth,
-            auth_handler_name=auth_handler_name,
-            context=context,
-        )
-    # Priority 3: No auth - bare LLM mode
-    else:
-        logger.warning("No auth configured - running without MCP tools")
+async with self.turn_agent(auth, auth_handler_name, context, display_name) as agent:
+    result = await Runner.run(starting_agent=agent, input=message, context=context)
 ```
 
 ### 7. Authentication Options
@@ -277,7 +251,7 @@ certificate/managed-identity blueprint assertion provider.
 |---------|---------|
 | `microsoft-agents-hosting-aiohttp` | aiohttp-based hosting |
 | `microsoft-agents-hosting-core` | Core hosting abstractions |
-| `microsoft_agents_a365.observability` | Agent 365 tracing |
+| `microsoft.opentelemetry.a365.core` | Agent 365 tracing |
 | `microsoft_agents_a365.tooling` | MCP tool integration |
 | `openai` / `agents` | OpenAI SDK |
 | `anthropic` | Anthropic Claude SDK |
@@ -297,8 +271,8 @@ requires-python = ">=3.11"
 dependencies = [
     "microsoft-agents-hosting-aiohttp>=0.0.1",
     "microsoft-agents-hosting-core>=0.0.1",
-    "microsoft_agents_a365_observability_core>=0.0.1",
-    "microsoft_agents_a365_tooling_core>=0.0.1",
+    "microsoft-opentelemetry==1.6.0",
+    "microsoft-agents-a365-tooling==3.0.0",
     "openai>=1.0.0",
     "python-dotenv>=1.0.0",
 ]

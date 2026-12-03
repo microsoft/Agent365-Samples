@@ -44,12 +44,12 @@ jobs:
 
     - name: Display installed package versions
       run: |
-        pip show microsoft-agents-a365-sdk microsoft-agents-core microsoft-agents-orchestration microsoft-agents-teams-channel microsoft-agents-python-channels 2>/dev/null || echo "Package version information unavailable"
+        pip show microsoft-agents-a365-tooling microsoft-agents-a365-notifications microsoft-opentelemetry
       shell: bash
 
     - name: Verify dependencies installed
       run: |
-        pip list
+        python -m pip check
         python -c "import aiohttp; print('OK: aiohttp')"
         python -c "import fastapi; print('OK: fastapi')"
         python -c "import pydantic; print('OK: pydantic')"
@@ -60,7 +60,6 @@ jobs:
         echo "All Python files compiled successfully"
 
     - name: Test imports
-      continue-on-error: true
       run: |
         python -c "import agent"
         python -c "import mcp_tool_registration_service"

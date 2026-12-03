@@ -62,7 +62,6 @@ jobs:
         done
     
     - name: Validate imports
-      continue-on-error: true
       run: |
         python -c "
         import sys

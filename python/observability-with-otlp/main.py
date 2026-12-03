@@ -1,59 +1,14 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Sample: Agent 365 SDK alongside a manual OTel SDK setup, with manual span scopes.
-
-This sample demonstrates two things at once:
-
-1. The recommended init order: existing OTel first, then Agent 365 `configure()`.
-2. Manual instrumentation using `InvokeAgentScope` / `InferenceScope` /
-   `ExecuteToolScope` — useful when you don't use an agent framework, or when
-   you want explicit control over which calls produce which spans.
-
-The default exporter is `ConsoleSpanExporter` so you can run this with zero
-external setup. To export to a real OTLP endpoint, swap it for
-`OTLPSpanExporter` (commented block below).
-
-Run with: ``python main.py``
-"""
+"""Manual invoke, inference and tool spans with console/OTLP and optional Agent 365 export."""
 
 import json
 import os
 
 from dotenv import load_dotenv
-
-load_dotenv()
-
-# ---------------------------------------------------------------------------
-# Step 1 — Existing OTel setup (manual, vendor-neutral).
-#
-# Default: ConsoleSpanExporter. Spans print to stdout — no extra setup needed.
-#
-# To export to a real OTLP collector / Jaeger / Honeycomb / etc., uncomment
-# the OTLP block and comment out the Console block.
-# ---------------------------------------------------------------------------
-from opentelemetry import trace
-from opentelemetry.sdk.resources import SERVICE_NAME, Resource
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
-
-# from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-# exporter = OTLPSpanExporter(endpoint=os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"])
-
-exporter = ConsoleSpanExporter()
-provider = TracerProvider(
-    resource=Resource.create(
-        {SERVICE_NAME: os.environ.get("OTEL_SERVICE_NAME", "sample-agent-otlp")}
-    )
-)
-provider.add_span_processor(BatchSpanProcessor(exporter))
-trace.set_tracer_provider(provider)
-
-# ---------------------------------------------------------------------------
-# Step 2 — Agent 365 SDK `configure()`.
-# Detects the TracerProvider set in Step 1 and adds its processors to it.
-# ---------------------------------------------------------------------------
-from microsoft_agents_a365.observability.core import (
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from microsoft.opentelemetry.a365.core import (
     AgentDetails,
     ExecuteToolScope,
     InferenceCallDetails,
@@ -63,30 +18,34 @@ from microsoft_agents_a365.observability.core import (
     InvokeAgentScopeDetails,
     Request,
     ToolCallDetails,
-    configure,
 )
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import Agent365ExporterOptions
+from opentelemetry import trace
+from opentelemetry.sdk.resources import Resource
+
 from observability_token_service import create_observability_token_resolver
 
+load_dotenv()
 
+# A single provider owns both destinations and instruments installed frameworks.
 token_resolver = create_observability_token_resolver()
-
-
-_configure_ok = configure(
-    service_name=os.environ.get("AGENT_SERVICE_NAME", "sample-agent-otlp"),
-    service_namespace="agent365-samples",
-    exporter_options=Agent365ExporterOptions(
-        use_s2s_endpoint=True,
-        token_resolver=token_resolver,
-    ),
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_use_s2s_endpoint=True,
+    a365_token_resolver=token_resolver,
+    a365_exporter_disable_offline_storage=True,
+    instrumentation_options={"openai_agents": {"enabled": False}, "openai": {"enabled": False}},
+    # The distro adds its OTLP exporter when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+    enable_console=not (os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")),
+    disable_logging=True,
+    disable_metrics=True,
+    resource=Resource.create({
+        "service.name": os.getenv("OTEL_SERVICE_NAME", "sample-agent-otlp"),
+        "service.namespace": "agent365-samples",
+    }),
 )
-if not _configure_ok:
-    raise SystemExit(
-        "Agent 365 observability configuration failed. See logs for details."
-    )
 
 # ---------------------------------------------------------------------------
-# Step 3 — Agent setup: raw OpenAI client + a fake tool.
+# Agent setup: raw OpenAI client + a fake tool.
 # No agent framework — we drive the loop manually so each SDK call is wrapped
 # in the corresponding Agent 365 scope.
 # ---------------------------------------------------------------------------
@@ -122,7 +81,7 @@ AGENT = AgentDetails(
 
 
 # ---------------------------------------------------------------------------
-# Step 4 — Run one turn manually, wrapping each SDK call in a scope.
+# Run one turn manually, wrapping each SDK call in a scope.
 # ---------------------------------------------------------------------------
 def run_one_turn(user_message: str) -> str:
     with InvokeAgentScope.start(

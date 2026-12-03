@@ -21,7 +21,7 @@ Every 60 seconds, the agent:
 3. The model summarizes the results into a readable digest
 4. The digest is logged to the console
 
-All operations are **manually instrumented** with Agent 365 observability using the A365 Observability SDK tracing scopes (`InvokeAgentScope`, `InferenceScope`, `ExecuteToolScope`). This makes it a useful reference for instrumenting any non-interactive or custom agent loop.
+All operations are **manually instrumented** with Agent 365 observability using the Microsoft OpenTelemetry distro 1.6.0 tracing scopes (`InvokeAgentScope`, `InferenceScope`, `ExecuteToolScope`). This makes it a useful reference for instrumenting any non-interactive or custom agent loop.
 
 For comprehensive documentation, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
 
@@ -88,7 +88,7 @@ cp .env.template .env
 | `AGENT365_AGENT_DESCRIPTION` | CLI | Agent description shown in traces |
 | `AGENT365_USE_MANAGED_IDENTITY` | Manual | `true` for production (MSI), `false` for local dev |
 | `ENABLE_A365_OBSERVABILITY_EXPORTER` | Manual | `true` to enable the A365 span exporter. Required for exporting traces to the A365 observability endpoint. |
-| `ENABLE_A365_OBSERVABILITY` | Manual | `true` to enable SDK scope spans (`InvokeAgentScope`, `InferenceScope`, `ExecuteToolScope`). Required for the Python SDK. |
+| `ENABLE_A365_OBSERVABILITY` | Manual | `true` to enable SDK scope spans (`InvokeAgentScope`, `InferenceScope`, `ExecuteToolScope`). An explicit false disables manual scopes. |
 
 ### GitHub Trending Configuration
 
@@ -188,7 +188,7 @@ Production (MSI):
       -> Observability API token
 ```
 
-The token is refreshed every 50 minutes and cached in `token_cache.py`.
+Only when export is enabled, the token is refreshed every 50 minutes and cached in `token_cache.py`.
 
 For more details, see [Agent observability — Microsoft Learn](https://learn.microsoft.com/microsoft-agent-365/developer/observability).
 

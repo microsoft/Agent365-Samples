@@ -51,7 +51,7 @@ a success signal. A free-text DM can still book through the conversational
 client's MCP tools. All routing, dedup, date math, and Planner writes are TypeScript.
 
 `npm test` builds the sample and runs offline regression tests with mocked
-Graph/MCP responses; CI runs the same command on Node 20 and 22. No tenant
+Graph/MCP responses; CI runs the same command on Node 22 and 24. No tenant
 credentials are required. Direct WorkIQ writes require a catalog schema that
 can bind all approved fields; unsupported or ambiguous schemas fail before
 making a write. Verify live tool compatibility in the target tenant before
@@ -127,7 +127,7 @@ use the same final title, including when resuming an older checkpoint.
 
 Install on your dev box:
 
-- **Node.js ≥ 22** (`node --version`) — required by the Microsoft 365 Agents SDK (`@microsoft/agents-hosting`)
+- **Node.js 22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+** (`node --version`) — required by `@microsoft/opentelemetry` 1.6.0.
 - **npm ≥ 9**
 - **Azure CLI** (`az --version`) — needed for the one-shot Graph scope grants
 - **PowerShell 7+** — the bootstrap script assumes it
@@ -394,14 +394,7 @@ cd scenarios/chief-of-staff
 npm install
 ```
 
-Keep `@openai/agents` on `^0.7.0`, `openai` on `^6.26.0`, and `zod` on
-`^4.4.3`: these ranges satisfy the Agent 365 OpenAI observability extension's
-peer dependencies. If npm reports `ERESOLVE`, check that your dependency ranges
-match this sample and rerun `npm install`; do not bypass peer checks with
-`--force` or `--legacy-peer-deps`.
-
-> [!IMPORTANT]
-> This scenario uses the deprecated Agent 365 observability packages (`@microsoft/agents-a365-observability*`), which are retired in Agent 365 SDK v3. Don't use this pattern for a new observability integration. Use the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`@microsoft/opentelemetry`) instead. For a scenario that already uses the distro, see [`scenarios/career-coach`](../career-coach).
+Use the dependency versions in `package.json` so the OpenAI application and the distro instrumentation share the same Agents runtime. Do not bypass npm peer checks.
 
 ---
 
@@ -410,6 +403,8 @@ match this sample and rerun `npm install`; do not bypass peer checks with
 ```powershell
 copy .env.template .env
 ```
+
+Observability export is off by default. To enable it, grant the agent `Agent365.Observability.OtelWrite` application permission with admin consent, then set `ENABLE_A365_OBSERVABILITY_EXPORTER=true`. The distro uses an app-only token derived from the hosting connection, not the user’s Graph or MCP token.
 
 **Minimum required** for a running agent:
 
@@ -786,7 +781,7 @@ the in-memory resolve fired by `runTaskComplete`).
 | `aiInsights` always empty in logs                                                                              | Leader has no M365 Copilot license, or the API is `/beta`-only in your tenant                                                                                                                   | Falls back to transcript-only extraction automatically — no action needed                                                                                                                                                                                                                                                                                   |
 | `[scheduler] N stale followup(s) but LEADER_UPN is not set`                                                    | Escalation sweep can't find the leader                                                                                                                                                            | Set `LEADER_UPN`                                                                                                                                                                                                                                                                                                                                           |
 | `[scheduler] meeting-poll skipped — previous scan still in flight`                                            | Overlapping tick because your `POLL_MEETINGS_MS` is shorter than a full scan                                                                                                                    | Harmless — the guard is doing its job. Increase to `60000` if you don't need the density                                                                                                                                                                                                                                                                  |
-| MAC Activity tab in the admin center is empty even though `agent365-export succeeded` shows in logs            | Blueprint-only token refresh — the exporter partitions groups by `(agentId, tenantId)` and drops groups without a cached token silently. The Activity tab is keyed on the agentic-instance id. | Already handled — `src/observability.ts::ensureObservabilityToken` refreshes tokens for BOTH blueprint and instance identities. Verify `[Agent365Exporter] Token resolved successfully` and per-group `export-group succeeded` events appear in your log for **your** agent-instance id (the `recipient.agenticAppId` on inbound activities). |
+| MAC Activity is empty even though the agent processes turns | The Activity tab is keyed on the runtime agent instance, not the blueprint. | Confirm export is enabled, the hosting connection can acquire an app-only OBS token, and `recipient.agenticAppId` matches the agent instance you are viewing. Check exporter errors and verify administrator consent. |
 | MAC Activity "User principal name" column shows a base64 blob instead of `mario@…`                            | Tenant privacy setting hashes UPNs in all reports                                                                                                                                                 | Microsoft 365 admin center → Settings → Org Settings → Services → Reports → uncheck "Conceal user, group, and site names in all reports" → Save. Refresh after ~5 min.                                                                                                                                                                                 |
 | Adaptive Card button clicks do nothing                                                                           | Recipient's Teams client isn't routing card actions back as Invoke activities                                                                                                                     | Users can type the fallback keyword (`ontrack` / `extend` / `blocked`); the router handles both                                                                                                                                                                                                                                                        |
 | `AADSTS65001: consent_required` for instance app on first Teams turn                                           | Instance-app SP has no `oauth2PermissionGrants` for MCP / platform scopes                                                                                                                       | Re-run `a365 develop setup` for this tenant — it re-provisions the MCP / platform consents on the instance SP                                                                                                                                                                                                                                             |

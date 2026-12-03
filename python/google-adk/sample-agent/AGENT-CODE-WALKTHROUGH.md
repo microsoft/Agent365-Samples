@@ -43,7 +43,7 @@ from microsoft_agents.hosting.core import Authorization, TurnContext
 from mcp_tool_registration_service import McpToolRegistrationService
 
 # Observability Components
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
+from microsoft.opentelemetry.a365.core import BaggageBuilder
 ```
 
 **What it does**: Brings in all the external libraries and tools the agent needs to work.
@@ -109,21 +109,24 @@ def __init__(
 Observability for Google ADK is configured in the hosting layer (`main.py`) rather than in the agent class itself:
 
 ```python
-# In main.py
-from microsoft_agents_a365.observability.core.config import configure
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from observability_token_service import create_observability_token_resolver
 
-if __name__ == "__main__":
-    configure(
-        service_name="GoogleADKSampleAgent",
-        service_namespace="GoogleADKTesting",
-    )
+token_resolver = create_observability_token_resolver()
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_use_s2s_endpoint=True,
+    a365_token_resolver=token_resolver,
+    a365_exporter_disable_offline_storage=True,
+    enable_console=token_resolver is None,
+)
 ```
 
 **What it does**: Configures Microsoft Agent 365 observability for tracking and monitoring.
 
 **What happens**:
 1. Sets up distributed tracing across your agent's operations
-2. Enables telemetry export to Azure Monitor or other backends
+2. Configures console tracing or the dedicated Agent 365 exporter
 3. Automatically tracks agent invocations, tool calls, and errors
 
 **In the agent code**, observability context is passed via `BaggageBuilder`:
@@ -305,10 +308,7 @@ class MyAgent(AgentApplication):
 ```python
 # main.py
 if __name__ == "__main__":
-    configure(
-        service_name="GoogleADKSampleAgent",
-        service_namespace="GoogleADKTesting",
-    )
+    # main() configures the distro as shown in Step 3.
 
     google_adk_agent = GoogleADKAgent()
     app = MyAgent(agent=google_adk_agent)

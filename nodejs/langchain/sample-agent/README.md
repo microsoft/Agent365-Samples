@@ -23,8 +23,6 @@ This sample demonstrates how to build an agent using LangChain in Node.js with t
 This sample uses the following Microsoft Agents and Agent 365 packages:
 
 - [@microsoft/agents-a365-notifications - npm](https://www.npmjs.com/package/@microsoft/agents-a365-notifications)
-- [@microsoft/agents-a365-runtime - npm](https://www.npmjs.com/package/@microsoft/agents-a365-runtime)
-- [@microsoft/agents-a365-tooling - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling)
 - [@microsoft/agents-a365-tooling-extensions-langchain - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling-extensions-langchain)
 - [@microsoft/agents-activity - npm](https://www.npmjs.com/package/@microsoft/agents-activity)
 - [@microsoft/agents-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-hosting)

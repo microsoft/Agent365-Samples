@@ -52,7 +52,7 @@ test('all scheduled jobs bypass WorkIQ registration and a failed capture does no
       calls.push('client');
       return { getPeopleOpts: () => ({}) };
     } },
-    '../dist/observability': { runWithObservabilityContext: async (_ctx, _auth, work) => work() },
+    '../dist/observability': { runWithObservabilityContext: async (_ctx, work) => work() },
     '../dist/util/logger': logger,
     '../dist/cos/brief': { runBrief: async () => calls.push('brief') },
     '../dist/cos/followup': { runFollowup: async () => calls.push('followup') },
@@ -126,9 +126,8 @@ function loadRoutingAgent(t, { handled = true, inTeam = true, rejectWorkIQ = tru
     } },
     '../dist/graph/peopleTools': { resolveUpnToAad: async () => 'leader', isUserInTeam: async () => inTeam },
     '../dist/observability': {
-      ensureObservabilityToken: async () => {},
       runWithInvokeAgentScope: async (_ctx, _opts, work) => work(),
-      runWithObservabilityContext: async (_ctx, _auth, work) => work(),
+      runWithObservabilityContext: async (_ctx, work) => work(),
     },
     '../dist/scheduler': { cacheConversationReference() {}, startScheduler() {} },
     '../dist/state/conversationRefs': { rememberConversationRef() {} },

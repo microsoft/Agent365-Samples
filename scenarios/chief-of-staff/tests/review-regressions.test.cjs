@@ -40,6 +40,42 @@ after(() => {
   fs.rmSync(stateDir, { recursive: true, force: true });
 });
 
+test('OBS export exchanges the agent application assertion once, never a turn token', async t => {
+  const { createAppTokenResolver } = require('../dist/observability-token-service');
+  const agentId = '22222222-2222-2222-2222-222222222222';
+  const tenantId = '33333333-3333-3333-3333-333333333333';
+  const audience = '9b975845-388f-4429-889e-eab1ef63949c';
+  const claims = { appid: agentId, tid: tenantId, aud: audience, idtyp: 'app', exp: Date.now() / 1000 + 3600 };
+  let assertions = 0;
+  const makeResolver = () => createAppTokenResolver(() => ({
+    async getAgenticApplicationToken(tenant, agent) {
+      assert.equal(tenant, tenantId);
+      assert.equal(agent, agentId);
+      assertions++;
+      return 'offline-assertion';
+    },
+  }));
+  const network = t.mock.method(global, 'fetch', async (url, options) => {
+    assert.equal(url, `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`);
+    const form = new URLSearchParams(options.body);
+    assert.equal(form.get('client_assertion'), 'offline-assertion');
+    assert.equal(form.get('scope'), `api://${audience}/.default`);
+    return Response.json({
+      token_type: 'Bearer', access_token: `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`,
+    });
+  });
+  const resolve = makeResolver();
+  await assert.rejects(resolve(agentId, tenantId, ['https://graph.microsoft.com/.default']), /OBS application scope/);
+  const tokens = await Promise.all([resolve(agentId, tenantId), resolve(agentId, tenantId)]);
+  assert.equal(tokens[0], tokens[1]);
+  assert.equal(await resolve(agentId, tenantId), tokens[0]);
+  assert.equal(assertions, 1);
+  assert.equal(network.mock.callCount(), 1);
+
+  claims.scp = 'delegated';
+  await assert.rejects(makeResolver()(agentId, tenantId), /app-only token/);
+});
+
 test('malformed extraction does not become a valid empty checkpoint', () => {
   for (const value of [{}, { items: null }, { actionItems: [] }, { items: [null] },
     { items: [{ kind: 'task', title: '' }] }, { items: [{ kind: 'unknown', title: 'x' }] }]) {
@@ -304,14 +340,13 @@ test('provider error logging does not echo response bodies, ids, or addresses', 
 test('personal installation establishes a DM reference; group installation does not', async () => {
   const { CosAgent } = require('../dist/agent');
   const refs = require('../dist/state/conversationRefs');
-  const receiver = { ensureObservabilityToken: async () => {} };
   for (const personal of [true, false]) {
     const user = personal ? 'installed-personal' : 'installed-group';
     const activity = {
       action: 'add', from: { aadObjectId: user }, recipient: { id: 'bot' }, channelId: 'msteams',
       serviceUrl: 'https://example.test', conversation: { id: user, conversationType: personal ? 'personal' : 'groupChat' },
     };
-    await CosAgent.prototype.handleInstallationUpdate.call(receiver, { activity, sendActivity: async () => {} });
+    await CosAgent.prototype.handleInstallationUpdate({ activity, sendActivity: async () => {} });
     assert.equal(refs.hasConversationRef(user), personal);
   }
 });

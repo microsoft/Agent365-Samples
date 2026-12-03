@@ -108,29 +108,31 @@ LLM client and observability:
 
 ### Compatible S2S SDK Configuration (`otel.ts`)
 ```typescript
-import { ObservabilityManager, Agent365ExporterOptions } from '@microsoft/agents-a365-observability';
-import { createObservabilityTokenResolver } from './observability-token-service';
+import { configDotenv } from 'dotenv';
+import { useMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { resourceFromAttributes } from '@opentelemetry/resources';
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
 
-const observability = ObservabilityManager.configure(builder => {
-  const options = new Agent365ExporterOptions();
-  options.useS2SEndpoint = true;
-  options.maxQueueSize = 10;
-  builder.withService('OpenAI Sample Agent', '1.0.0')
-    .withExporterOptions(options)
-    .withTokenResolver(createObservabilityTokenResolver());
+configDotenv();
+useMicrosoftOpenTelemetry({
+  resource: resourceFromAttributes({
+    'service.name': 'OpenAI Sample Agent',
+    'service.version': '1.0.0',
+  }),
+  a365: {
+    enabled: true,
+    useS2SEndpoint: true,
+    enableObservabilityExporter: isObservabilityExportEnabled(),
+    durableDelivery: { enabled: false },
+    maxQueueSize: 10,
+    maxExportBatchSize: 10,
+    tokenResolver: createObservabilityTokenResolver(),
+  },
+  instrumentationOptions: { openaiAgents: { enabled: true } },
 });
-observability.start();
 ```
 
-The real bootstrap rejects `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` before
-configuration because that mode bypasses the app-only resolver. This SDK uses
-the legacy S2S service route without `/otlp`; its authorization policy must not be
-inferred from the public OTLP registered-agent authorization policy. The app-token
-helper accepts absent or empty roles only with explicit `idtyp=app`, or with absent
-`idtyp` and `oid` equal to `sub`, and never
-substitutes a delegated token. Complete instance registration and confirm the
-selected route's service policy instead of treating an OBS role grant as a
-universal prerequisite.
+The bootstrap rejects the retired per-request token mode. Set `ENABLE_A365_OBSERVABILITY_EXPORTER=true` only after configuring the app-only resolver and completing the OBS application permission and admin consent steps.
 
 ### InferenceScope Usage
 ```typescript
@@ -243,10 +245,9 @@ export async function getClient(authorization, authHandlerName, turnContext) {
   "dependencies": {
     "@microsoft/agents-hosting": "^0.0.1",
     "@microsoft/agents-activity": "^0.0.1",
-    "@microsoft/agents-a365-observability": "2.0.0",
-    "@microsoft/agents-a365-observability-hosting": "2.0.0",
-    "@microsoft/agents-a365-tooling-extensions-openai": "^0.0.1",
-    "@microsoft/agents-a365-notifications": "^0.0.1",
+    "@microsoft/opentelemetry": "1.6.0",
+    "@microsoft/agents-a365-tooling-extensions-openai": "3.0.0",
+    "@microsoft/agents-a365-notifications": "3.0.0",
     "@openai/agents": "^0.0.1",
     "express": "^4.18.0",
     "dotenv": "^16.0.0"

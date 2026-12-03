@@ -28,7 +28,7 @@ from constants import DEFAULT_SERVICE_NAME, DEFAULT_SERVICE_NAMESPACE
 # CRITICAL: Configure observability BEFORE importing CrewAI
 # CrewAI sets up its own TracerProvider which would override ours
 # ============================================================
-def _configure_observability_early():
+def _configure_observability_early() -> bool:
     """Configure observability before any CrewAI imports."""
     from dotenv import load_dotenv
     load_dotenv()
@@ -36,33 +36,39 @@ def _configure_observability_early():
     enable_observability = os.getenv("ENABLE_OBSERVABILITY", "true").lower() in ("true", "1", "yes")
     if not enable_observability:
         print("ℹ️ Observability disabled (ENABLE_OBSERVABILITY=false)")
-        return
+        return False
 
     from observability_token_service import create_observability_token_resolver
     token_resolver = create_observability_token_resolver()
     try:
         # Import and configure observability FIRST
-        from microsoft_agents_a365.observability.core.config import configure as configure_observability
-        from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import Agent365ExporterOptions
+        from microsoft.opentelemetry import use_microsoft_opentelemetry
+        from opentelemetry.sdk.resources import Resource
         
         service_name = os.getenv("OBSERVABILITY_SERVICE_NAME", DEFAULT_SERVICE_NAME)
         service_namespace = os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", DEFAULT_SERVICE_NAMESPACE)
         
-        configure_observability(
-            service_name=service_name,
-            service_namespace=service_namespace,
-            exporter_options=Agent365ExporterOptions(
-                use_s2s_endpoint=True,
-                token_resolver=token_resolver,
-                cluster_category=os.getenv("PYTHON_ENVIRONMENT", "development"),
-            ),
+        use_microsoft_opentelemetry(
+            enable_a365=True,
+            a365_use_s2s_endpoint=True,
+            a365_token_resolver=token_resolver,
+            a365_exporter_disable_offline_storage=True,
+            instrumentation_options={"openai_agents": {"enabled": False}},
+            enable_console=token_resolver is None,
+            a365_cluster_category=os.getenv("PYTHON_ENVIRONMENT", "development"),
+            resource=Resource.create({
+                "service.name": service_name,
+                "service.namespace": service_namespace,
+            }),
         )
         print("✅ Observability configured (before CrewAI import)")
+        return True
     except Exception as e:
         print(f"⚠️ Failed to configure observability early: {e}")
+        return False
 
 # Configure observability BEFORE importing CrewAI
-_configure_observability_early()
+_observability_configured = _configure_observability_early()
 
 try:
     from agent import CrewAIAgent
@@ -78,7 +84,7 @@ def main():
     try:
         print("Starting Generic Agent Host with CrewAIAgent...")
         print()
-        create_and_run_host(CrewAIAgent)
+        create_and_run_host(CrewAIAgent, observability_configured=_observability_configured)
     except Exception as e:
         print(f"Failed to start server: {e}")
         import traceback

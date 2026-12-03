@@ -12,8 +12,8 @@ observability is configured before any agents are instantiated.
 import logging
 import os
 
-from microsoft_agents_a365.observability.core.config import configure
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import Agent365ExporterOptions
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from opentelemetry.sdk.resources import Resource
 from observability_token_service import create_observability_token_resolver
 
 logger = logging.getLogger(__name__)
@@ -32,18 +32,18 @@ def _initialize_observability_once() -> bool:
 
     token_resolver = create_observability_token_resolver()
     try:
-        status = configure(
-            service_name=os.getenv("OBSERVABILITY_SERVICE_NAME", "claude-sample-agent"),
-            service_namespace=os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "agent365-samples"),
-            exporter_options=Agent365ExporterOptions(
-                use_s2s_endpoint=True,
-                token_resolver=token_resolver,
-            ),
+        use_microsoft_opentelemetry(
+            enable_a365=True,
+            a365_use_s2s_endpoint=True,
+            a365_token_resolver=token_resolver,
+            a365_exporter_disable_offline_storage=True,
+            instrumentation_options={"openai_agents": {"enabled": False}},
+            enable_console=token_resolver is None,
+            resource=Resource.create({
+                "service.name": os.getenv("OBSERVABILITY_SERVICE_NAME", "claude-sample-agent"),
+                "service.namespace": os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "agent365-samples"),
+            }),
         )
-
-        if not status:
-            logger.warning("⚠️ Agent 365 Observability configuration failed")
-            return False
 
         _observability_configured = True
         logger.info("✅ Agent 365 Observability configured successfully")

@@ -19,20 +19,19 @@ This sample demonstrates how to build an agent using Agent Framework in Python w
 - **Tools**: Model Context Protocol tools for building advanced agent solutions
 - **Hosting Patterns**: Hosting with Microsoft 365 Agents SDK
 
-This sample uses the following Microsoft Agents and Agent 365 packages:
+Agent 365 notifications and tooling target SDK **3.0.0**. Tracing is provided separately by the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`microsoft-opentelemetry` 1.6.0). The exporter uses app-only S2S authentication and does not persist failed spans to disk.
+
+This sample uses the following packages:
 
 - [microsoft-agents-activity · PyPI](https://pypi.org/project/microsoft-agents-activity/)
 - [microsoft-agents-authentication-msal · PyPI](https://pypi.org/project/microsoft-agents-authentication-msal/)
 - [microsoft-agents-hosting-aiohttp · PyPI](https://pypi.org/project/microsoft-agents-hosting-aiohttp/)
 - [microsoft-agents-hosting-core · PyPI](https://pypi.org/project/microsoft-agents-hosting-core/)
 - [microsoft-agents-a365-notifications · PyPI](https://pypi.org/project/microsoft-agents-a365-notifications/)
-- [microsoft-agents-a365-observability-core · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-core/)
 - [microsoft-agents-a365-runtime · PyPI](https://pypi.org/project/microsoft-agents-a365-runtime/)
 - [microsoft-agents-a365-tooling · PyPI](https://pypi.org/project/microsoft-agents-a365-tooling/)
 - [microsoft-agents-a365-tooling-extensions-agentframework · PyPI](https://pypi.org/project/microsoft-agents-a365-tooling-extensions-agentframework/)
 - [microsoft-opentelemetry · PyPI](https://pypi.org/project/microsoft-opentelemetry/)
-
-The sample starts tracing with the Microsoft OpenTelemetry distro, but [host_agent_server.py](host_agent_server.py) still imports `BaggageBuilder` from the retired Agent 365 observability core package. Keep that dependency when running this version. For a new v3 integration, use the [distro's baggage helper](https://github.com/microsoft/Agent365-python/blob/main/docs/observability-migration.md) instead.
 
 For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
 

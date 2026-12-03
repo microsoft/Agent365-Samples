@@ -23,23 +23,16 @@ This sample demonstrates how to build an agent using OpenAI in Node.js with the 
 This sample uses the following Microsoft Agents and Agent 365 packages:
 
 - [@microsoft/agents-a365-notifications - npm](https://www.npmjs.com/package/@microsoft/agents-a365-notifications)
-- [@microsoft/agents-a365-observability - npm](https://www.npmjs.com/package/@microsoft/agents-a365-observability)
-- [@microsoft/agents-a365-observability-extensions-openai - npm](https://www.npmjs.com/package/@microsoft/agents-a365-observability-extensions-openai)
-- [@microsoft/agents-a365-observability-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-a365-observability-hosting)
-- [@microsoft/agents-a365-runtime - npm](https://www.npmjs.com/package/@microsoft/agents-a365-runtime)
-- [@microsoft/agents-a365-tooling - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling)
+- [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry)
 - [@microsoft/agents-a365-tooling-extensions-openai - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling-extensions-openai)
 - [@microsoft/agents-activity - npm](https://www.npmjs.com/package/@microsoft/agents-activity)
 - [@microsoft/agents-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-hosting)
-
-> [!IMPORTANT]
-> This sample uses the deprecated Agent 365 observability packages (`@microsoft/agents-a365-observability*`), which are retired in Agent 365 SDK v3. Don't use this pattern for a new observability integration. Use the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`@microsoft/opentelemetry`) instead. For a sample that already uses the distro, see [`nodejs/langchain/sample-agent`](../../langchain/sample-agent) or [`nodejs/claude/sample-agent`](../../claude/sample-agent).
 
 For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
 
 ## Prerequisites
 
-- Node.js 22 or later
+- Node.js 22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+
 - Microsoft Agent 365 SDK
 - OpenAI Agents SDK
 - Azure/OpenAI API credentials
@@ -49,12 +42,10 @@ For comprehensive documentation and guidance on building agents with the Microso
 ### Observability export
 
 `src/index.ts` imports `src/otel.ts` first. This sample uses
-`@microsoft/agents-a365-observability@2.0.0`; with
-`Agent365ExporterOptions.useS2SEndpoint = true`, exports post to
+the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry); with
+`a365.useS2SEndpoint: true`, exports post to
 `/observabilityService/tenants/{tenant}/otlp/agents/{agent}/traces?api-version=1`.
-Leave `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` unset or false because the
-1.0.0 per-request mode still reads `runWithExportToken`, not the configured
-app-only resolver.
+Leave `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` unset. This sample rejects the retired per-request token mode; the distro always uses the dedicated app-only resolver. Batches are network-only; no telemetry is spooled to disk.
 
 When `ENABLE_A365_OBSERVABILITY_EXPORTER=true`, set `AGENT365_OBS_TENANT_ID`,
 `AGENT365_OBS_AGENT_ID`, `AGENT365_OBS_BLUEPRINT_CLIENT_ID`, and

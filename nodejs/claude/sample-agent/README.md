@@ -23,7 +23,6 @@ This sample demonstrates how to build an agent using Claude in Node.js with the 
 This sample uses the following Microsoft Agents and Agent 365 packages:
 
 - [@microsoft/agents-a365-notifications - npm](https://www.npmjs.com/package/@microsoft/agents-a365-notifications)
-- [@microsoft/agents-a365-tooling - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling)
 - [@microsoft/agents-a365-tooling-extensions-claude - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling-extensions-claude)
 - [@microsoft/agents-activity - npm](https://www.npmjs.com/package/@microsoft/agents-activity)
 - [@microsoft/agents-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-hosting)
@@ -35,7 +34,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 >
 > To run the template in your local dev machine, you will need:
 >
-> - [Node.js](https://nodejs.org/), version 22 or later
+> - Node.js 22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+
 > - [Microsoft 365 Agents Toolkit Visual Studio Code Extension](https://aka.ms/teams-toolkit) latest version
 > - Prepare your own Anthropic API credentials
 > - Azure CLI signed in with `az login`
@@ -212,10 +211,16 @@ try {
 This sample uses the [`@microsoft/opentelemetry`](https://www.npmjs.com/package/@microsoft/opentelemetry) distro, initialised in `src/otel.ts`:
 
 ```typescript
-import { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
-import { createObservabilityTokenResolver } from './observability-token-service';
+import { useMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
 useMicrosoftOpenTelemetry({
-  a365: { enabled: true, useS2SEndpoint: true, tokenResolver: createObservabilityTokenResolver() },
+  a365: {
+    enabled: true,
+    useS2SEndpoint: true,
+    enableObservabilityExporter: isObservabilityExportEnabled(),
+    durableDelivery: { enabled: false },
+    tokenResolver: createObservabilityTokenResolver(),
+  },
 });
 ```
 

@@ -11,13 +11,13 @@ The samples aren't versioned or released as packages, so changes are grouped by 
 - The LangChain sample, its `quickstart-before` project, and the Vercel sample now declare TypeScript 5 for their `ts-node` dev commands. Without a declared compiler, a fresh install could select TypeScript 7 and crash in `ts-node` before running any sample code.
 - The LangChain README documents credential setup before the first run; the startup diagnostic identifies the required settings without asking users to replace an existing `.env`. The sample template documents the Agent 365 exporter switch.
 - Updated Node.js runtime prerequisites, including the supported patch versions for samples using `@microsoft/opentelemetry` 1.6.0.
-- Kept the .NET 8 Semantic Kernel starter on Agent 365 SDK 2.0.0 rather than floating to packages with a different target framework. The autonomous sample guides and README template install the stable CLI by default.
+- The autonomous sample guides and README template install the stable CLI by default.
 - Corrected the Agent 365 CLI install command in the chief-of-staff scenario. The CLI is a .NET tool, not an npm package.
 - Fixed broken `SECURITY.md`, `LICENSE.md`, and design-document links in sample README files.
 
 ### Changed
 
-- Sample README files that still use the deprecated Agent 365 observability packages now say so and point to the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry). These packages are retired in Agent 365 SDK v3.
+- Samples that use Agent 365 packages target SDK 3.0.0. The .NET SDK consumers target .NET 10. For tracing, use the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) instead of the retired Agent 365 observability packages.
 - The root README summarizes which samples use the Microsoft OpenTelemetry distro and the minimum runtime for each language.
 - Sample README files link to [SUPPORT.md](SUPPORT.md).
 - The .NET Semantic Kernel sample's design document lists `Microsoft.OpenTelemetry` instead of the deprecated observability packages.

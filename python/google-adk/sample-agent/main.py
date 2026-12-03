@@ -16,8 +16,8 @@ from microsoft_agents.hosting.core.authorization import AgentAuthConfiguration
 from microsoft_agents.hosting.aiohttp import start_agent_process, jwt_authorization_middleware
 
 # Microsoft Agent 365 Observability Imports
-from microsoft_agents_a365.observability.core.config import configure
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import Agent365ExporterOptions
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from opentelemetry.sdk.resources import Resource
 from observability_token_service import create_observability_token_resolver
 
 # Load environment variables from .env file
@@ -143,13 +143,17 @@ def main():
     # false falls back to the console exporter (expected in local/dev).
     if os.getenv("ENABLE_OBSERVABILITY", "true").lower() == "true":
         token_resolver = create_observability_token_resolver()
-        configure(
-            service_name=os.getenv("OBSERVABILITY_SERVICE_NAME", "GoogleADKSampleAgent"),
-            service_namespace=os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "GoogleADKTesting"),
-            exporter_options=Agent365ExporterOptions(
-                use_s2s_endpoint=True,
-                token_resolver=token_resolver,
-            ),
+        use_microsoft_opentelemetry(
+            enable_a365=True,
+            a365_use_s2s_endpoint=True,
+            a365_token_resolver=token_resolver,
+            a365_exporter_disable_offline_storage=True,
+            instrumentation_options={"openai_agents": {"enabled": False}},
+            enable_console=token_resolver is None,
+            resource=Resource.create({
+                "service.name": os.getenv("OBSERVABILITY_SERVICE_NAME", "GoogleADKSampleAgent"),
+                "service.namespace": os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "GoogleADKTesting"),
+            }),
         )
         logger.info(
             "Observability configured (service=%s, a365_exporter=%s)",
