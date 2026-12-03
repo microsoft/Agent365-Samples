@@ -26,7 +26,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install --pre -e "./python/openai/sample-agent[dev]"
+        pip install -e "./python/openai/sample-agent[dev]"
         pip install requests
 
     - name: Run observability tests
@@ -43,7 +43,7 @@ jobs:
     - name: Setup .NET
       uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
       with:
-        dotnet-version: '8.0.x'
+        dotnet-version: '10.0.x'
 
     - name: Restore test dependencies
       run: dotnet restore tests/e2e/Agent365.E2E.Tests.csproj

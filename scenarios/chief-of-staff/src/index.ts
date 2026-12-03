@@ -1,10 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// IMPORTANT: Load environment variables FIRST before any other imports.
-// override: true so .env wins over any pre-set shell vars (e.g. NODE_ENV).
-import { configDotenv } from 'dotenv';
-configDotenv({ override: true });
+import { setObservabilityConnection } from './otel'; // Configure the distro before loading HTTP or OpenAI modules.
 
 // Install global axios HTTP tracing (only active when LOG_HTTP=true).
 // Must run before any module that imports axios makes a request.
@@ -23,7 +20,7 @@ import {
   loadAuthConfigFromEnv,
   Request,
 } from '@microsoft/agents-hosting';
-import { ObservabilityHostingManager } from '@microsoft/agents-a365-observability-hosting';
+import { configureA365Hosting, shutdownMicrosoftOpenTelemetry, type HostingAdapterLike } from '@microsoft/opentelemetry';
 import express, { Response } from 'express';
 
 import { agentApplication } from './agent';
@@ -40,7 +37,9 @@ console.log(
 // Install hosting-layer observability middleware on the shared adapter so every
 // turn gets baggage (caller/tenant/agent id) + outbound-span logging.
 const sharedAdapter = (agentApplication as unknown as { adapter: CloudAdapter }).adapter;
-new ObservabilityHostingManager().configure(sharedAdapter, {
+setObservabilityConnection(() => sharedAdapter.connectionManager.getDefaultConnection());
+// Hosting allows a missing activity tenant ID; the distro middleware handles this at runtime.
+configureA365Hosting(sharedAdapter as HostingAdapterLike, {
   enableBaggage: true,
   enableOutputLogging: true,
 });
@@ -86,7 +85,7 @@ server.post('/api/messages', (req: Request, res: Response) => {
 const port = Number(process.env.PORT) || 3978;
 const host = process.env.HOST ?? (isDevelopment ? 'localhost' : '0.0.0.0');
 
-server
+const listener = server
   .listen(port, host, () => {
     console.log(`[server] listening on ${host}:${port}`);
   })
@@ -94,7 +93,16 @@ server
     console.error('[server] failed to start:', err);
     process.exit(1);
   })
-  .on('close', () => {
+  .on('close', async () => {
     console.log('[server] closed');
-    process.exit(0);
+    try {
+      await shutdownMicrosoftOpenTelemetry();
+      process.exit(0);
+    } catch (error) {
+      console.error('Telemetry shutdown failed:', error);
+      process.exit(1);
+    }
   });
+
+process.once('SIGINT', () => listener.close());
+process.once('SIGTERM', () => listener.close());

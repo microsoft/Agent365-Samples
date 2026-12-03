@@ -22,16 +22,14 @@ This sample demonstrates how to build an agent using Devin in Node.js with the M
 This sample uses the following Microsoft Agents and Agent 365 packages:
 
 - [@microsoft/agents-a365-notifications - npm](https://www.npmjs.com/package/@microsoft/agents-a365-notifications)
-- [@microsoft/agents-a365-observability - npm](https://www.npmjs.com/package/@microsoft/agents-a365-observability)
-- [@microsoft/agents-a365-runtime - npm](https://www.npmjs.com/package/@microsoft/agents-a365-runtime)
-- [@microsoft/agents-a365-tooling - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling)
+- [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry)
 - [@microsoft/agents-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-hosting)
 
 For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
 
 ## Prerequisites
 
-- Node.js 24.x or higher
+- Node.js 24.22.1+ on 24.x or 26.12.1+
 - Microsoft Agent 365 SDK
 - Devin API credentials
 
@@ -39,16 +37,13 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 ### Observability export
 
-`src/index.ts` imports `src/otel.ts` first. This sample uses
-`@microsoft/agents-a365-observability@2.0.0`; with
-`Agent365ExporterOptions.useS2SEndpoint = true`, exports post to
-`/observabilityService/tenants/{tenant}/otlp/agents/{agent}/traces?api-version=1`.
-Leave `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` unset or false because the
-1.0.0 per-request mode still reads `runWithExportToken`, not the configured
-app-only resolver.
+The sample supports Agent 365 as its only remote telemetry destination. Its bootstrap ignores ambient OTLP and Application Insights endpoints and disables distro SDKStats. With export off, telemetry stays local.
 
-`@opentelemetry/core` is an explicit dependency because the 1.0.0 exporter imports it
-without declaring it; relying on incidental dependency hoisting can fail at startup.
+`src/index.ts` imports `src/otel.ts` first. This sample uses
+the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry); with
+`a365.useS2SEndpoint: true`, exports post to
+`/observabilityService/tenants/{tenant}/otlp/agents/{agent}/traces?api-version=1`.
+Leave `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` unset. This sample rejects the retired per-request token mode; the distro always uses the dedicated app-only resolver. Batches are network-only; no telemetry is spooled to disk.
 
 When `ENABLE_A365_OBSERVABILITY_EXPORTER=true`, set `AGENT365_OBS_TENANT_ID`,
 `AGENT365_OBS_AGENT_ID`, `AGENT365_OBS_BLUEPRINT_CLIENT_ID`, and
@@ -140,8 +135,9 @@ Refer to the [Deploy and publish agents](https://learn.microsoft.com/microsoft-a
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-nodejs/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
-- **Security**: For security issues, please see [SECURITY.md](SECURITY.md)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing
 
@@ -166,4 +162,4 @@ Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 
-Licensed under the MIT License - see the [LICENSE](LICENSE.md) file for details.
+Licensed under the MIT License - see the [LICENSE](../../../LICENSE.md) file for details.

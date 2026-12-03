@@ -175,6 +175,7 @@ Your agent is now ready to handle conversations through Microsoft 365!
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-nodejs/issues) section
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
 - **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
 - **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
@@ -202,4 +203,4 @@ Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 
-Licensed under the MIT License - see the [LICENSE](LICENSE.md) file for details.
+Licensed under the MIT License - see the [LICENSE](../../../LICENSE.md) file for details.

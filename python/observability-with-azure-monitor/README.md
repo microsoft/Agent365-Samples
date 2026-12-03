@@ -1,6 +1,6 @@
 <!--
 ---
-name: "Observability — Agent 365 SDK alongside Azure Monitor"
+name: "Observability — OpenAI Agents with Azure Monitor and Agent 365"
 page_type: sample
 languages:
 - python
@@ -10,22 +10,15 @@ description: "Add Agent 365 observability to a Python app that already exports O
 ---
 -->
 
-# Observability — Agent 365 SDK alongside Azure Monitor
+# Observability — OpenAI Agents with Azure Monitor and Agent 365
 
-This sample shows how to add the Microsoft Agent 365 Python SDK to an app that **already** uses [Azure Monitor / Application Insights OpenTelemetry](https://learn.microsoft.com/azure/azure-monitor/app/opentelemetry-overview). After running this, both Azure Monitor and the Agent 365 backend receive your agent's spans.
-
-This sample uses the following Agent 365 packages:
-
-- [microsoft-agents-a365-observability-core · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-core/)
-- [microsoft-agents-a365-observability-extensions-openai · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-extensions-openai/)
-
-> This is **not** a from-scratch tracing setup. For a full agent host with Microsoft 365 Agents SDK, see the [`python/openai/sample-agent`](../openai/sample-agent) sample.
+This sample uses the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`microsoft-opentelemetry` 1.6.0) to configure one tracer provider. It sends OpenAI Agents traces to Azure Monitor and can export eligible spans separately to Agent 365.
 
 ## Demonstrates
 
-- The recommended init order: existing OTel → Agent 365 `configure()` → OpenAI Agents SDK instrumentor.
-- Auto-instrumentation via `microsoft-agents-a365-observability-extensions-openai` — no manual span code in the agent body.
-- Both Azure Monitor and the Agent 365 backend receive every span produced by the agent.
+- Configure the distro before creating the agent or model client; do not install another global tracer provider.
+- Use the built-in Azure Monitor exporter and automatic OpenAI Agents instrumentation.
+- Preserve the request’s agent and tenant identity for S2S export.
 
 ## Prerequisites
 
@@ -41,7 +34,7 @@ This sample uses the following Agent 365 packages:
    cp .env.template .env
    ```
 
-   The template includes `ENABLE_OBSERVABILITY=true` — leave this as-is. Without it, the SDK silently emits zero spans.
+   The template enables scope tracing and leaves Agent 365 HTTP export off.
 
 2. Create a virtualenv and install:
 
@@ -64,22 +57,16 @@ Expected stdout: a one-line weather answer for Seattle.
 In Azure Portal → your Application Insights resource → **Transaction search**, look for spans with the custom-dimension attribute `gen_ai.operation.name`. You should see three operation types across one turn:
 
 - `invoke_agent` — the agent invocation (root span; display name `invoke_agent WeatherAgent`)
-- `chat` — one or more LLM call spans (display name e.g. `chat gpt-4.1`; the auto-instrumentation extension uses lowercase `chat` per the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/))
+- `chat` — one or more LLM call spans (display name e.g. `chat gpt-4.1`; the distro uses lowercase `chat` per the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/))
 - `execute_tool` — the `get_weather` tool span (display name `execute_tool get_weather`)
 
-If you see those three operation types, the integration is working. The Agent 365 backend receives the same spans when the dedicated app-only OBS exporter below is enabled.
+If you see those three operation types, the integration is working. The Agent 365 backend receives eligible GenAI spans with a tenant and agent identity when the dedicated app-only OBS exporter below is enabled.
 
 ## Where the integration happens
 
-`main.py` is organized into the following sections (Step 2b is a sub-step that must run after Step 2):
+In [`main.py`](main.py), `use_microsoft_opentelemetry(...)` configures Azure Monitor with `enable_azure_monitor=True` and the Application Insights connection string. When `ENABLE_A365_OBSERVABILITY_EXPORTER=true`, the sample validates the dedicated OBS settings and supplies an app-only resolver. Otherwise no OBS credentials are needed. Failed Agent 365 payloads are not queued to disk.
 
-1. **Step 1 — Azure Monitor.** `configure_azure_monitor(...)` installs an OTel TracerProvider and the Azure Monitor exporter. This is the part of the file you'd already have in your real app.
-2. **Step 2 — Agent 365 `configure()`.** Detects the TracerProvider set by Step 1 and adds its processors to it. Optional A365 S2S export uses the sample-local app-only resolver; Azure Monitor authentication remains unchanged.
-3. **Step 2b — `OpenAIAgentsTraceInstrumentor`.** Must run after `configure()`; the instrumentor raises `RuntimeError` otherwise. After this call, OpenAI Agents SDK spans flow through Agent 365's scope classes automatically.
-4. **Step 3 — Build the agent.** Standard OpenAI Agents SDK code; no observability code needed (the instrumentor handles it).
-5. **Step 4 — Run + flush.** `force_flush()` is critical — without it, batched spans may not export before the process exits.
-
-To diff against your own app: copy Steps 1, 2, and 2b into the file where your app currently initializes Azure Monitor.
+The distro instruments the installed OpenAI Agents SDK; do not call a second instrumentor. `force_flush()` drains batched spans before exit.
 
 ## Going further
 
@@ -88,13 +75,14 @@ To diff against your own app: copy Steps 1, 2, and 2b into the file where your a
 
 ## Troubleshooting
 
-- **Sample runs without errors but no spans appear** — most commonly `ENABLE_OBSERVABILITY` is not set to a truthy value. The SDK gates span creation behind this env var and produces zero spans silently when it's missing. The sample's `.env.template` includes it; if you assembled `.env` manually, add `ENABLE_OBSERVABILITY=true`.
-- **`SystemExit: APPLICATIONINSIGHTS_CONNECTION_STRING is not set`** — set the env var via `.env`. The connection string is on your App Insights resource → **Overview** → **Connection String**.
+- **No manual spans** — check that `ENABLE_OBSERVABILITY` and `ENABLE_A365_OBSERVABILITY` are not explicitly false.
+- **Missing Application Insights connection string** — set the env var via `.env`. The connection string is on your App Insights resource → **Overview** → **Connection String**.
 - **No spans visible in App Insights** — wait 1–2 minutes for ingestion; confirm the connection string targets the right resource. If the agent ran successfully but spans never appear, temporarily add a `ConsoleSpanExporter` to prove the SDK is producing them.
-- **`SystemExit: Agent 365 observability configuration failed`** — check logs for the failing step and the dedicated OBS prerequisites below.
 - **OpenAI auth errors** — verify `OPENAI_API_KEY` (or `AZURE_OPENAI_*` variables) in `.env`. The OpenAI Agents SDK reads these directly.
 
 ## Optional A365 S2S export
+
+The destinations here are Azure Monitor and optional Agent 365, not OTLP. Unset inherited `OTEL_EXPORTER_OTLP_ENDPOINT` and signal-specific `OTEL_EXPORTER_OTLP_*_ENDPOINT` settings before starting. To send traces to a collector, use the [OTLP sample](../observability-with-otlp).
 
 Azure Monitor/console-only operation needs no OBS credentials. Enable A365 with:
 
@@ -133,3 +121,9 @@ On 401/403 verify IDs, blueprint credentials, registration and authorization
 for the exact agent instance; never rewrite incoming baggage to bypass a mismatch. Client
 secrets are for **development**; production should implement the documented
 certificate/managed-identity assertion flow.
+
+## Support
+
+- **Getting help**: See [SUPPORT.md](../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../SECURITY.md)

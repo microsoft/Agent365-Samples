@@ -59,7 +59,10 @@ export class ObservabilityTokenService {
     }
   }
 
-  readonly resolve = async (agentId: string, tenantId: string): Promise<string> => {
+  readonly resolve = async (agentId: string, tenantId: string, scopes?: string[]): Promise<string> => {
+    if (scopes && (scopes.length !== 1 || scopes[0] !== OBS_SCOPE)) {
+      throw new ObservabilityTokenError('This sample only supports the OBS application scope.');
+    }
     if (guid(agentId, 'OBS export agent ID') !== this.config.agentId
       || guid(tenantId, 'OBS export tenant ID') !== this.config.tenantId) {
       throw new ObservabilityTokenError(
@@ -196,12 +199,22 @@ export class ObservabilityTokenService {
   }
 }
 
+export function isObservabilityExportEnabled(environment: NodeJS.ProcessEnv = process.env): boolean {
+  const truthy = ['true', '1', 'yes', 'on'];
+  if (truthy.includes((environment['ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT'] ?? '').trim().toLowerCase())) {
+    throw new ObservabilityTokenError(
+      'Unset ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT: per-request token export is not supported.',
+    );
+  }
+  return truthy.includes(
+    (environment['ENABLE_A365_OBSERVABILITY_EXPORTER'] ?? '').trim().toLowerCase(),
+  );
+}
+
 export function createObservabilityTokenResolver(
   environment: NodeJS.ProcessEnv = process.env,
-): (agentId: string, tenantId: string) => Promise<string> {
-  if (!['true', '1', 'yes', 'on'].includes(
-    (environment['ENABLE_A365_OBSERVABILITY_EXPORTER'] ?? '').toLowerCase(),
-  )) {
+): (agentId: string, tenantId: string, scopes?: string[]) => Promise<string> {
+  if (!isObservabilityExportEnabled(environment)) {
     return async () => {
       throw new ObservabilityTokenError('OBS export is disabled; no token was acquired.');
     };

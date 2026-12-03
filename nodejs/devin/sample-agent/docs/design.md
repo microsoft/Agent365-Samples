@@ -36,17 +36,7 @@ This sample demonstrates an agent built using Cognition's Devin AI as the orches
 ## Key Components
 
 ### src/otel.ts
-Imported first by `src/index.ts`, this bootstrap loads dotenv and initializes one
-`ObservabilityManager` from `@microsoft/agents-a365-observability@2.0.0`, using
-`.withTokenResolver(createObservabilityTokenResolver())`. Explicit
-`exporterOptions.useS2SEndpoint = true` selects the S2S OTLP service route
-`/observabilityService/tenants/{tenantId}/otlp/agents/{agentId}/traces?api-version=1`.
-Business MCP/Graph/OBO authentication is independent and unchanged. The OBS resolver
-obtains an app-only token for the actual agent and rejects delegated `scp` tokens.
-
-SDK imports use the 1.0.0 scope signatures (`Request`, `AgentDetails`,
-`InvokeAgentScopeDetails`, and `UserDetails`). The public OpenTelemetry distribution
-is not used in this sample.
+`src/index.ts` imports this bootstrap before the agent. It initializes `@microsoft/opentelemetry` with `a365.useS2SEndpoint: true` and a dedicated app-only token resolver. Export is opt-in; business authentication is independent. Manual scopes use the distro's `A365Request`, `AgentDetails`, and `UserDetails` types.
 
 ### src/client.ts
 Devin-specific client:
@@ -90,7 +80,7 @@ AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
 {
   "dependencies": {
     "@microsoft/agents-hosting": "^0.0.1",
-    "@microsoft/agents-a365-observability": "2.0.0",
+    "@microsoft/opentelemetry": "1.6.0",
     "express": "^4.18.0"
   }
 }
