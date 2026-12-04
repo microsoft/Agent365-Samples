@@ -94,6 +94,8 @@ Message content, tool arguments, results, and detailed tool errors are excluded
 from spans by default. Set
 `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true` only when explicitly
 opting into sensitive-data capture, including any console exporter output.
+Opt-in inference capture preserves string messages and JSON-serializes structured
+content blocks rather than coercing them to plain strings.
 The agent user object ID comes from `recipient.aadObjectId`; its validated UPN
 comes from `recipient.agenticUserId`. Placeholder or invalid agent/tenant IDs
 leave Playground turns untraced.

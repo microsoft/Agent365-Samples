@@ -258,7 +258,8 @@ test('tool turns export per-request model spans, private payloads, and recoverab
         return {
           generations: [{
             text: hasToolResult ? 'Done' : '',
-            message: new AIMessage(hasToolResult ? 'Done' : {
+            message: new AIMessage(hasToolResult ? (structuredContent
+              ? { content: [{ type: 'text', text: outputBlockText }] } : 'Done') : {
               content: '', tool_calls: [{ name: 'lookup', args: { query: sentinel }, id: 'call-1', type: 'tool_call' }],
             }),
           }],
@@ -267,7 +268,10 @@ test('tool turns export per-request model spans, private payloads, and recoverab
     }
     let failTool = false;
     let returnedError = false;
+    let structuredContent = false;
     const sentinel = 'SENTINEL_PRIVATE_MAILBOX_BODY';
+    const inputBlockText = 'SENTINEL_INFERENCE_INPUT_BLOCK';
+    const outputBlockText = 'SENTINEL_INFERENCE_OUTPUT_BLOCK';
     let observedToolResult;
     let middleware;
     const helpers = loadModule('observability.ts');
@@ -285,6 +289,10 @@ test('tool turns export per-request model spans, private payloads, and recoverab
                 if (failTool) throw failTool;
                 if (returnedError) return new (require('@langchain/core/messages').ToolMessage)({
                   content: sentinel, status: 'error', tool_call_id: 'call-1', name: 'lookup',
+                });
+                if (structuredContent) return new (require('@langchain/core/messages').ToolMessage)({
+                  content: [{ type: 'text', text: inputBlockText }],
+                  tool_call_id: 'call-1', name: 'lookup',
                 });
                 return sentinel;
               }, { name: 'lookup', description: 'Offline lookup', schema: z.object({ query: z.string() }) })],
@@ -397,6 +405,21 @@ test('tool turns export per-request model spans, private payloads, and recoverab
     await captureClient.invokeInferenceScope('Explicit payload capture');
     await provider.forceFlush();
     assert.ok(JSON.stringify(exporter.getFinishedSpans().map(span => span.attributes)).includes(sentinel));
+
+    exporter.reset();
+    structuredContent = true;
+    await captureClient.invokeInferenceScope('Capture structured messages');
+    await provider.forceFlush();
+    const capturedChats = exporter.getFinishedSpans().filter(span =>
+      span.attributes['gen_ai.operation.name']?.toLowerCase() === 'chat');
+    assert.equal(capturedChats.length, 2);
+    const inputMessages = JSON.stringify(capturedChats[1].attributes['gen_ai.input.messages']);
+    const outputMessages = JSON.stringify(capturedChats[1].attributes['gen_ai.output.messages']);
+    assert.ok(inputMessages?.includes(inputBlockText), 'inference input preserves tool content blocks');
+    assert.ok(outputMessages?.includes(outputBlockText), 'inference output preserves AI content blocks');
+    assert.ok(!inputMessages.includes('[object Object]'));
+    assert.ok(!outputMessages.includes('[object Object]'));
+    structuredContent = false;
     process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = 'false';
 
     const request = {

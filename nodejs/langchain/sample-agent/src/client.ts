@@ -190,10 +190,13 @@ export async function getClient(authorization: Authorization, authHandlerName: s
       }, agentDetails);
       try {
         return await scope.withActiveSpanAsync(async () => {
-          if (captureSensitiveData()) scope.recordInputMessages(request.messages.map(message => String(message.content)));
+          if (captureSensitiveData()) scope.recordInputMessages(request.messages.map(message =>
+            typeof message.content === 'string' ? message.content : JSON.stringify(message.content)));
           const result = await handler(request);
           if (AIMessage.isInstance(result)) {
-            if (captureSensitiveData()) scope.recordOutputMessages([String(result.content)]);
+            if (captureSensitiveData()) scope.recordOutputMessages([
+              typeof result.content === 'string' ? result.content : JSON.stringify(result.content),
+            ]);
             if (result.usage_metadata) {
               scope.recordInputTokens(result.usage_metadata.input_tokens);
               scope.recordOutputTokens(result.usage_metadata.output_tokens);
