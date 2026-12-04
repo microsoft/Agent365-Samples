@@ -185,6 +185,27 @@ delivery before changing a stranded claim to `delivered` (with DeliveredUtc) or,
 only after confirming no delivery, `pending`. Legacy rows without State remain
 retryable, so inspect their historical delivery before resuming after migration.
 
+### `SMA_SprintReportsDelivery`
+
+Independent per-sprint delivery claims for sprint-close reports and T-2 summaries.
+
+| Column | Type | Description |
+|---|---|---|
+| `Title` | text | Same value as `DeliveryKey` |
+| `DeliveryKey` | text, indexed, unique | `sprint-close:<sprintId>` or `sprint-summary:<sprintId>` |
+| `State` | text | `claimed` \| `sent` \| `failed` |
+| `ClaimedUtc` | dateTime | Initial claim creation time |
+| `DeliveredUtc` | dateTime | Confirmed delivery time |
+
+Creation uses the unique key; reacquiring `failed` uses a conditional state
+transition. `sent` and `claimed` block duplicate delivery, including forced calls.
+Uncertain sends, crashes and failures persisting confirmed delivery retain the
+claim. Inspect Teams and logs before marking a retained claim `sent`, or `failed`
+only after confirming nothing was delivered. There is no automatic lease expiry.
+Both report kinds share the existing schema, so no new column migration is needed.
+Before upgrading on a T-2 day, inspect summaries sent by older unguarded versions
+and record their keys as `sent` rather than resending them.
+
 ### `SMA_HelperRoster`
 
 Subject-matter experts the chase flow uses to find an unblock helper. Seeded by

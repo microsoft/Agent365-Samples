@@ -153,7 +153,12 @@ server.post('/api/internal/nightly-check', async (req, res: Response) => {
   try {
     if (force !== 'warn') {
       const isForce = force === 'report' || force === 'both' || force === 'all';
-      result.report = await runSprintCloseReport({ force: isForce, sprintId });
+      const report = await runSprintCloseReport({ force: isForce, sprintId });
+      result.report = report;
+      if (report.error) {
+        result.reportError = report.error;
+        console.error('[internal] report delivery failed:', report.error);
+      }
     }
   } catch (e) {
     result.reportError = (e as Error).message;
@@ -162,7 +167,12 @@ server.post('/api/internal/nightly-check', async (req, res: Response) => {
 
   if (force !== 'warn' && force !== 'report') {
     try {
-      result.summary = await runSprintSummary({ sprintId });
+      const summary = await runSprintSummary({ sprintId });
+      result.summary = summary;
+      if (summary.error) {
+        result.summaryError = summary.error;
+        console.error('[internal] sprint-summary delivery failed:', summary.error);
+      }
     } catch (e) {
       result.summaryError = (e as Error).message;
       console.error('[internal] sprint-summary failed:', (e as Error).message);
@@ -178,7 +188,7 @@ server.post('/api/internal/sprint-summary', async (req, res: Response) => {
   const sprintId = req.query.sprintId ? Number(req.query.sprintId) : undefined;
   try {
     const result = await runSprintSummary({ force, sprintId });
-    res.status(200).json(result);
+    res.status(result.error ? 500 : 200).json(result);
   } catch (e) {
     console.error('[internal] sprint-summary failed:', (e as Error).message);
     res.status(500).json({ error: (e as Error).message });

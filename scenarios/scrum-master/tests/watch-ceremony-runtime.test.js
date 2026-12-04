@@ -35,7 +35,10 @@ test('nightly T-2 summary compares local dates rather than elapsed hours', async
                     getActiveSprint: async () => ({ id: 101, name: 'Sprint 7', endDate: end }),
                     searchSprintIssues: async () => [], getSprintSubtasks: async () => [],
                 }) },
-                '../services/sharepoint': { findByField: async () => [{ fields: { ConversationRef: '{}' } }] },
+                '../services/sharepoint': {
+                    findByField: async () => [{ fields: { ConversationRef: '{}' } }],
+                    claimSprintReport: async () => 'summary-claim', updateItem: async () => {},
+                },
                 '../services/team-roster': { listTeamMembers: async () => [] },
                 '../services/proactive': { sendProactive: async () => ({ ok: true }) },
             }, async summary => {

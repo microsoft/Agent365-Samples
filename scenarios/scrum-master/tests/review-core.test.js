@@ -244,7 +244,7 @@ test('internal endpoints fail closed outside explicit development mode', async (
     const compiled = ts.transpileModule(source, {
         compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
     }).outputText;
-    function boot(nodeEnv, token, failWarn = false, failStandup = false) {
+    function boot(nodeEnv, token, failWarn = false, failStandup = false, ceremonies = {}) {
         const routes = new Map();
         const calls = [];
         const server = {
@@ -269,8 +269,12 @@ test('internal endpoints fail closed outside explicit development mode', async (
                 if (failWarn) throw new Error('test warn failure');
                 return {};
             } },
-            './handlers/report': { runSprintCloseReport: async () => { calls.push('close'); return {}; } },
-            './handlers/sprint-summary': { runSprintSummary: async () => { calls.push('summary'); return {}; } },
+            './handlers/report': { runSprintCloseReport: async () => {
+                calls.push('close'); return ceremonies.report ? ceremonies.report() : {};
+            } },
+            './handlers/sprint-summary': { runSprintSummary: async () => {
+                calls.push('summary'); return ceremonies.summary ? ceremonies.summary() : {};
+            } },
             './cron/local-scheduler': { startLocalScheduler() {} }, './config': { getInternalTriggerToken: () => token },
         };
         let exit;
@@ -320,6 +324,74 @@ test('internal endpoints fail closed outside explicit development mode', async (
         assert.equal(responseCode, failWarn ? 500 : 200);
         assert.equal(body.ok, !failWarn);
     }
+    for (const operation of ['report', 'summary']) {
+        for (const outcome of [
+            { uploaded: false, error: 'Connector rejected delivery' },
+            { uploaded: false, error: 'Delivery uncertain; claim retained' },
+            { uploaded: false, note: 'Not eligible today' },
+            { uploaded: false, note: 'Already delivered or claimed; no duplicate sent' },
+            { uploaded: true },
+        ]) {
+            const nightly = boot('staging', 'configured-secret', false, false, {
+                [operation]: async () => outcome,
+            });
+            let code, body;
+            await nightly.routes.get('/api/internal/nightly-check')({
+                get: () => 'configured-secret', query: {},
+            }, {
+                status(value) { code = value; return this; },
+                json(value) { body = value; },
+            });
+            assert.equal(code, outcome.error ? 500 : 200);
+            assert.equal(body.ok, !outcome.error);
+            assert.equal(body[operation], outcome);
+            if (outcome.error) assert.equal(body[`${operation}Error`], outcome.error);
+            assert.deepEqual(nightly.calls, ['warn', 'close', 'summary']);
+            if (operation === 'summary') {
+                await nightly.routes.get('/api/internal/sprint-summary')({
+                    get: () => 'configured-secret', query: {},
+                }, {
+                    status(value) { code = value; return this; },
+                    json(value) { body = value; },
+                });
+                assert.equal(code, outcome.error ? 500 : 200);
+                assert.equal(body, outcome);
+            }
+        }
+    }
+
+    const sp = loadWithMocks('../src/services/sharepoint.ts', {
+        '../config': { getJiraMode: () => 'mock' },
+        './graph': { getGraphClient: () => { assert.fail('No live Graph calls expected'); } },
+    });
+    let deliveries = 0;
+    const loadSummary = () => loadWithMocks('../src/handlers/sprint-summary.ts', {
+        '../services/sharepoint': {
+            ...sp, findByField: async (list, ...args) => list === 'teamsConfig'
+                ? [{ fields: { ConversationRef: '{}' } }] : sp.findByField(list, ...args),
+        },
+        '../config': { getScheduleConfig: () => ({ timezone: 'UTC' }) },
+        '../services/jira': { getJiraClient: () => ({
+            getActiveSprint: async () => ({ id: 501, name: 'Retry sprint', endDate: new Date(Date.now() + 2 * 86400000).toISOString() }),
+            searchSprintIssues: async () => [], getSprintSubtasks: async () => [],
+        }) },
+        '../services/proactive': { sendProactive: async (_reference, logic) => {
+            await logic({ sendActivity: async () => { deliveries++; } });
+            return { ok: true };
+        } },
+    }).runSprintSummary;
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const nightly = boot('staging', 'configured-secret', true, false, { summary: loadSummary() });
+        let code, body;
+        await nightly.routes.get('/api/internal/nightly-check')({
+            get: () => 'configured-secret', query: {},
+        }, {
+            status(value) { code = value; return this; }, json(value) { body = value; },
+        });
+        assert.equal(code, 500, 'Warn failure must keep the overall request retryable');
+        assert.equal(body.summary.uploaded, attempt === 0);
+        assert.equal(deliveries, 1, 'Nightly retries must not replay the confirmed T-2 delivery');
+    }
 });
 
 test('LOG_LEVEL filters existing console logging after startup installation', () => {
@@ -355,7 +427,7 @@ test('T-2 report falls back after failed channel delivery and never reports fail
             searchSprintIssues: async () => [],
             getSprintSubtasks: async () => [],
         }) },
-        '../services/sharepoint': { findByField: async () => [
+        '../services/sharepoint': { claimSprintReport: async () => 'summary-claim', updateItem: async () => {}, findByField: async () => [
             { fields: { ConversationRef: JSON.stringify({ target: 'channel' }) } },
         ] },
         '../services/team-roster': { listTeamMembers: async () => [

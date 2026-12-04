@@ -23,7 +23,7 @@ import { ConversationReference } from '@microsoft/agents-activity';
 import { getJiraClient, JiraIssue, JiraSprint } from '../services/jira';
 import { isIssueDone } from '../services/issue-status';
 import { getScheduleConfig } from '../config';
-import { findByField } from '../services/sharepoint';
+import { findByField, claimSprintReport, updateItem } from '../services/sharepoint';
 import { listTeamMembers } from '../services/team-roster';
 import { sendProactive } from '../services/proactive';
 
@@ -303,6 +303,11 @@ export async function runSprintSummary(opts?: {
     const reds = pending.filter(t => t.rag === 'Red');
     const ambers = pending.filter(t => t.rag === 'Amber');
 
+    const claimId = await claimSprintReport(sprint.id, 'sprint-summary');
+    if (!claimId) {
+        return { uploaded: false, note: `Sprint ${sprint.name} T-2 summary already delivered or claimed; no duplicate sent.` };
+    }
+
     let delivered = false;
     let uncertainDelivery = false;
     const deliveryErrors: string[] = [];
@@ -359,13 +364,18 @@ export async function runSprintSummary(opts?: {
         }
     }
 
+    if (!uncertainDelivery) {
+        await updateItem<{ State: string; DeliveredUtc?: string }>('sprintReportsDelivery', claimId, delivered
+            ? { State: 'sent', DeliveredUtc: new Date().toISOString() }
+            : { State: 'failed' });
+    }
     const error = delivered ? undefined : deliveryErrors.join('; ') || 'No Teams channel or SM destination is configured.';
     return {
         uploaded: delivered,
         error,
         counts: { total: classified.length, pending: pending.length, red: reds.length, amber: ambers.length },
         note: delivered ? undefined : uncertainDelivery
-            ? `Report delivery is uncertain: ${error} Inspect Teams and delivery logs before manually retrying.`
-            : `Report was not delivered: ${error}`,
+            ? `Report delivery is uncertain: ${error} The sprint claim remains claimed. Inspect Teams and delivery logs before manual recovery.`
+            : `Report was not delivered: ${error} The sprint claim is retryable.`,
     };
 }

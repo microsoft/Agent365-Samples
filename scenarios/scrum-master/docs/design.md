@@ -469,10 +469,16 @@ must not hide an unrelated overdue Task from the RAG table.
 The completed-task table displays due dates only; it does not claim completion
 was on time because Jira completion timestamps are not collected here.
 
-This path has no durable delivery guard. A repeated eligible invocation,
-including a retry of the nightly HTTP call after another check throws, can
-post the T-2 summary again. Successful checks are not rolled back when the
-nightly route returns HTTP 500 with `ok: false`.
+This path claims the unique `SMA_SprintReportsDelivery.DeliveryKey`
+`sprint-summary:<sprintId>` before sending. Concurrent, repeated and forced calls
+skip an existing `sent` or `claimed` delivery; confirmed failures become `failed`
+and can be conditionally reclaimed. Uncertain sends and post-send persistence
+failures retain `claimed` for operator inspection, never automatic replay.
+The claim is separate from `sprint-close:<sprintId>`. Successful checks are not
+rolled back when another nightly check fails. Thrown errors and returned report
+delivery errors produce HTTP 500 with `ok: false`; eligibility skips without an
+error remain successful. The direct summary endpoint also returns HTTP 500 for
+a returned delivery error.
 
 ### 5.7 Sprint close (MVP 7)
 
@@ -503,7 +509,7 @@ skipping existing `sent`/`claimed` records before choosing an unreported or
 explicitly failed candidate. The selected candidate must still acquire the
 durable delivery claim before sending. Both report handlers return failed send
 details in `error`/`note`, log them and retain `uploaded: false` if fallback fails.
-For sprint close, fallback and automatic retry are allowed only before sending
+For both report kinds, fallback and automatic retry are allowed only before sending
 starts or after a confirmed rejection (HTTP 4xx other than 408). A transport
 failure, timeout or server error after sending starts is uncertain: no second
 destination is attempted and the claim remains `claimed`. A successful send
@@ -525,7 +531,7 @@ history remain process-local. Complete column-level reference:
 | `SMA_Blockers` | One row per flagged blocker | `<StandupId>#<issueKey>` |
 | `SMA_SprintRisks` | One row per Warn firing | `<sprintId>#<date>` |
 | `SMA_HelperRoster` | SME topics for chase | `Title` (topic) |
-| `SMA_SprintReportsDelivery` | Sprint-close claim and delivery status (`claimed` / `sent` / `failed`) | Unique `DeliveryKey = sprint-close:<sprintId>` |
+| `SMA_SprintReportsDelivery` | Sprint-close and T-2 claim/delivery status (`claimed` / `sent` / `failed`) | Unique `DeliveryKey = sprint-close:<sprintId>` or `sprint-summary:<sprintId>` |
 
 ## 7. Auth model — delegated Graph only
 
@@ -652,11 +658,9 @@ also model-driven and is never used for inbound email.
   (`<sprintId>#<UTC-date>`) remain in-memory after completion. Risk warnings
   combine a unique daily key with a conditional delivery claim; blocker
   records use their own natural keys and booking claims.
-  Sprint-close reports use the durable per-sprint delivery claim described
-  in §5.7.
-- **Not all scheduled paths are idempotent.** The mid-sprint summary has no
-  durable delivery guard; retrying a partially successful nightly call can
-  repeat its T-2 output.
+  Sprint-close and T-2 reports use distinct durable per-sprint delivery claims
+  described in §5.6–5.7. Retrying a partially successful nightly call skips
+  already-delivered or still-claimed reports instead of posting them again.
 - **Use one scheduler and one standup agent process.** Set `LOCAL_CRON=false`
   when Functions are deployed. Multiple schedulers/replicas are not made
   safe for response aggregation by the creation guard: active fan-in remains

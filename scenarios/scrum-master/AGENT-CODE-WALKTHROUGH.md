@@ -213,8 +213,10 @@ file-backed MSAL cache is unencrypted and intended for local development.
 
 Standup response fan-in, cutoff timers, completed daily guard and Q&A history
 are process-local. Open live snapshots restore accepted responses and cutoff
-timers on retry, but these maps are not a distributed lock. Sprint-close delivery has a separate
-durable per-sprint claim in live mode; `force` bypasses timing, not that guard.
+timers on retry, but these maps are not a distributed lock. Sprint-close and T-2
+delivery each have an independent durable per-sprint claim in live mode; `force`
+bypasses timing, not those guards. Returned report delivery errors make the nightly
+and direct summary HTTP routes fail with 500; no-error eligibility skips remain 200.
 Mock services and their changes are in-memory and reset with the process.
 Risk warnings use a unique daily `RiskKey` and conditional
 `pending` → `claimed` → `delivered` state changes before/after sending.

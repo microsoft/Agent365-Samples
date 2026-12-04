@@ -245,8 +245,10 @@ export async function claimStandupResponse<T extends object>(
     }
 }
 
-export async function claimSprintReport(sprintId: number): Promise<string | null> {
-    const deliveryKey = `sprint-close:${sprintId}`;
+export async function claimSprintReport(
+    sprintId: number, reportType: 'sprint-close' | 'sprint-summary' = 'sprint-close',
+): Promise<string | null> {
+    const deliveryKey = `${reportType}:${sprintId}`;
     const existing = (await findByField<{ State: string }>(
         'sprintReportsDelivery', 'DeliveryKey', deliveryKey,
     ))[0];

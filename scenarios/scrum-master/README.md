@@ -326,14 +326,16 @@ successful deliveries, but resumes confirmed failed request sends.
 
 Runs the **Warn** check, the **Mid-sprint RAG report** when its T-2 gate is met, and the **Sprint close report** if the sprint has ended.
 
-If any check throws, the response is HTTP 500 with `ok: false`, allowing the
-Functions retry policy to engage. Checks that already succeeded are not
-rolled back. The T-2 summary has no durable delivery guard, so retrying the
-nightly call can repeat its output even when another check caused the failure.
+If any check throws or a report returns a delivery `error`, the response is
+HTTP 500 with `ok: false`, allowing the Functions retry policy to engage.
+Checks that already succeeded are not rolled back. T-2 and sprint-close reports
+have separate durable per-sprint delivery claims, so a retry caused by another
+check does not resend either confirmed report.
 Both report results preserve failed connector messages in `error` and `note`
 with `uploaded: false`, and log failed sends before/after the SM fallback.
-A returned delivery failure is not an exception and does not by itself cause
-the nightly route to return HTTP 500; inspect each report result.
+Eligibility skips and already-delivered/claimed no-ops without an `error` remain
+successful HTTP 200 outcomes. Uncertain sends retain their claims for inspection,
+not automatic replay.
 
 Query params:
 - `force=warn` — Warn only
@@ -345,15 +347,17 @@ Query params:
 
 Fires the mid-sprint RAG report to the configured channel.
 
-Unlike sprint-close reporting, this path has no durable delivery guard;
-repeated eligible calls can post repeated summaries.
+This path claims `SMA_SprintReportsDelivery.DeliveryKey = sprint-summary:<sprintId>`
+before sending, independently of the sprint-close claim. Repeated eligible or
+forced calls skip confirmed deliveries and retained claims. Returned delivery
+errors produce HTTP 500; eligibility skips without errors remain HTTP 200.
 SM DM fallback is allowed only before the channel send starts or after a
 confirmed non-408 4xx rejection. A timeout, 5xx or transport failure after sending
 starts is uncertain: no fallback is attempted. Inspect Teams and delivery logs
 before manually retrying; the returned `error` and `note` preserve the uncertainty.
 
 Query params:
-- `force=true` — bypass the "T-2 days from sprint end" gate
+- `force=true` — bypass the "T-2 days from sprint end" gate, not the delivery claim
 
 ## SharePoint schema
 
@@ -424,14 +428,18 @@ Do not delete or reset a claim merely because a timer/card action was retried.
   references it and no creation attempt remains in flight.
   Resume workers only after successful migration. No live setup is implied by
   building or testing this sample.
-- **Sprint close:** `SMA_SprintReportsDelivery.DeliveryKey` is unique and indexed
-  (`sprint-close:<sprintId>`). `sent` blocks another report; `failed` permits a
+- **Sprint reports:** `SMA_SprintReportsDelivery.DeliveryKey` is unique and indexed.
+  Sprint-close reports use `sprint-close:<sprintId>`; T-2 summaries use
+  `sprint-summary:<sprintId>`. These claims are independent. `sent` blocks another report; `failed` permits a
   later retry. A crash or uncertain send can leave `claimed` indefinitely.
   An uncertain send also stops channel-to-DM fallback; a timeout or transport
   failure is not proof Teams rejected the report.
   An operator must inspect Teams and delivery logs first. Confirm a delivered
   report as `sent`; only after establishing that nothing was delivered should
   an authorized operator mark the record `failed` and retry.
+  Both report kinds use the existing list schema; no new column migration is
+  needed. When upgrading on the T-2 day, inspect Teams for summaries sent by an
+  older version without a claim and record them as `sent` before enabling retries.
 - **Risk warnings:** `SMA_SprintRisks.RiskKey` is indexed and unique
   (`<sprintId>#<UTC-date>`). Delivery conditionally claims `pending` as `claimed`
   before sending, then records `delivered`. Pause workers and run
@@ -523,7 +531,7 @@ Set `AGENT_CALLBACK_URL=https://<your-agent-host>` (base URL, without `/api/mess
 - **Single-team by design.** The sample assumes one scrum team per process (single project key, single board, single channel). Multi-team support (per-team config, isolated Jira credentials, sharded timers) is called out as future work in [`docs/design.md#12-known-limitations--hardening-roadmap`](docs/design.md#12-known-limitations--hardening-roadmap).
 - **Proactive DMs require prior interaction.** Every squad member must have said "hi" to the agent at least once so their conversation reference is captured in `SMA_TeamMembers`.
 - **Use one scheduler and one agent process for standups.** Live daily creation and per-member request delivery use unique durable claims after schema migration; mock guards remain process-local. Open live snapshots can restore accepted responses and cutoff timers on retry, but active aggregation/finalization are not coordinated across replicas. Set `LOCAL_CRON=false` once the Function is deployed.
-- **Sprint-close delivery claims are separate from standup state.** Live mode uses `SMA_SprintReportsDelivery` with a unique per-sprint key. A crash or uncertain send leaves a `claimed` record requiring operator verification; it is not automatically retried. A confirmed delivery failure can be retried. `force=report` does not bypass this guard.
+- **Report delivery claims are separate from standup state.** Live mode uses `SMA_SprintReportsDelivery` with distinct per-sprint keys for sprint-close and T-2 reports. A crash or uncertain send leaves a `claimed` record requiring operator verification; it is not automatically replayed. A confirmed delivery failure can be retried. Force options bypass timing gates, not delivery claims.
 
 ## Support
 

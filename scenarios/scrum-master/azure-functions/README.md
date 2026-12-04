@@ -106,10 +106,12 @@ for NightlyTimer (120-second HTTP timeout). Each delay exceeds its callback
 timeout; a timed-out server-side request may still be running, so durable
 creation/delivery claims remain necessary. A successful HTTP response does not itself prove a ceremony
 was delivered: inspect the response/logs and the agent's delivery records.
-The nightly endpoint returns HTTP 500 with `ok: false` if any check throws,
-so those failures engage this retry policy. Previously successful checks
-are not rolled back: unlike sprint close, the T-2 summary has no durable
-delivery guard and can be posted again on retry.
+The nightly endpoint returns HTTP 500 with `ok: false` if any check throws or
+either report returns a delivery `error`, so both failure forms engage this
+retry policy. Eligibility skips without errors remain HTTP 200.
+Previously successful checks are not rolled back: sprint-close and T-2 reports
+use separate durable per-sprint claims, so retries skip confirmed deliveries.
+Uncertain sends retain their claims and require inspection, not automatic replay.
 
 **4. Verify** — open the Function App in the portal → *Functions* → each timer → *Monitor* to see runs. Or CLI:
 

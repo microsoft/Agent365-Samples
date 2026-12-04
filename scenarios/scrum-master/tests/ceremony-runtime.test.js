@@ -218,8 +218,12 @@ test('report never invents a Sprint 2 target when the next sprint is unknown', (
     assert.doesNotMatch(markdown, /Sprint 2\s*\|/);
 });
 
-function summaryFixture(send, channelRef = '{"target":"channel"}') {
+function summaryFixture(send, channelRef = '{"target":"channel"}', store, sendToSm) {
     const attempts = [];
+    store ??= load('src\\services\\sharepoint.ts', {
+        '../config': { getJiraMode: () => 'mock' },
+        './graph': { getGraphClient: () => { assert.fail('No live Graph calls expected'); } },
+    });
     const summary = load('src\\handlers\\sprint-summary.ts', {
         '../services/jira': { getJiraClient: () => ({
             getActiveSprint: async () => sprint,
@@ -227,16 +231,22 @@ function summaryFixture(send, channelRef = '{"target":"channel"}') {
             getSprintSubtasks: async () => [],
         }) },
         '../config': { getScheduleConfig: () => ({ timezone: 'UTC' }) },
-        '../services/sharepoint': { findByField: async () => [{ fields: { ConversationRef: channelRef } }] },
+        '../services/sharepoint': {
+            ...store,
+            findByField: async (list, ...args) => list === 'teamsConfig'
+                ? [{ fields: { ConversationRef: channelRef } }] : store.findByField(list, ...args),
+            updateItem: (...args) => store.updateItem(...args),
+        },
         '../services/team-roster': { listTeamMembers: async () => [{ Role: 'SM', conversationReference: { target: 'sm' } }] },
         '../services/proactive': { sendProactive: async (ref, callback) => {
             attempts.push(ref.target);
             if (ref.target === 'channel') return send(callback);
+            if (sendToSm) return sendToSm(callback);
             await callback({ sendActivity: async () => {} });
             return { ok: true };
         } },
     });
-    return { ...summary, attempts };
+    return { ...summary, attempts, store };
 }
 
 test('mid-sprint summary never falls back after uncertain channel delivery', async () => {
@@ -257,6 +267,10 @@ test('mid-sprint summary never falls back after uncertain channel delivery', asy
             assert.match(result.error, /Channel: Acknowledgement lost/);
             assert.match(result.note, /delivery is uncertain.*Inspect Teams/i);
             assert.deepEqual(f.attempts, ['channel']);
+            assert.match((await f.runSprintSummary({ force: true })).note, /already delivered or claimed/);
+            assert.deepEqual(f.attempts, ['channel']);
+            const rows = await f.store.listItems('sprintReportsDelivery');
+            assert.equal(rows[0].fields.State, 'claimed');
         }
     }
     for (const swallowed of [false, true]) {
@@ -267,9 +281,72 @@ test('mid-sprint summary never falls back after uncertain channel delivery', asy
         });
         assert.match((await f.runSprintSummary({ force: true })).note, /delivery is uncertain/);
         assert.deepEqual(f.attempts, ['channel']);
+        await f.runSprintSummary({ force: true });
+        assert.deepEqual(f.attempts, ['channel']);
     }
 });
 
+test('T-2 report claims survive handler reload and prevent concurrent or forced duplicate sends', async () => {
+    let release, entered;
+    const started = new Promise(resolve => { entered = resolve; });
+    const held = new Promise(resolve => { release = resolve; });
+    const first = summaryFixture(async callback => {
+        entered();
+        await held;
+        await callback({ sendActivity: async () => {} });
+        return { ok: true };
+    });
+    const send = first.runSprintSummary({ force: true });
+    await started;
+    const otherWorker = summaryFixture(async () => { assert.fail('Concurrent worker must not send'); }, undefined, first.store);
+    assert.match((await otherWorker.runSprintSummary({ force: true })).note, /already delivered or claimed/);
+    release();
+    assert.equal((await send).uploaded, true);
+    const restarted = summaryFixture(async () => { assert.fail('Confirmed delivery must not replay'); }, undefined, first.store);
+    assert.match((await restarted.runSprintSummary({ force: true })).note, /already delivered or claimed/);
+    const rows = await first.store.listItems('sprintReportsDelivery');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].fields.DeliveryKey, 'sprint-summary:21');
+    assert.equal(rows[0].fields.State, 'sent');
+    assert.ok(rows[0].fields.DeliveredUtc);
+    assert.ok(await first.store.claimSprintReport(21), 'Close-report key must remain independent');
+});
+
+test('T-2 delivery persistence failure after acceptance retains its claim', async () => {
+    const f = summaryFixture(async callback => {
+        await callback({ sendActivity: async () => {} });
+        return { ok: true };
+    });
+    f.store.updateItem = async () => { throw new Error('Persistence failed'); };
+    await assert.rejects(f.runSprintSummary({ force: true }), /Persistence failed/);
+    assert.match((await f.runSprintSummary({ force: true })).note, /already delivered or claimed/);
+    assert.deepEqual(f.attempts, ['channel']);
+    assert.equal((await f.store.listItems('sprintReportsDelivery'))[0].fields.State, 'claimed');
+});
+
+test('confirmed T-2 delivery failures release the durable claim for later retry', async () => {
+    for (const status of [undefined, 403]) {
+        let failing = true;
+        const send = async callback => {
+            if (failing && status === undefined) return { ok: false, error: 'Adapter unavailable' };
+            try {
+                await callback({ sendActivity: async () => {
+                    if (failing) throw Object.assign(new Error('Rejected'), { statusCode: status });
+                } });
+                return { ok: true };
+            } catch (error) { return { ok: false, error: error.message }; }
+        };
+        const f = summaryFixture(send, undefined, undefined, send);
+        const result = await f.runSprintSummary({ force: true });
+        assert.equal(result.uploaded, false);
+        assert.ok(result.error);
+        assert.equal((await f.store.listItems('sprintReportsDelivery'))[0].fields.State, 'failed');
+        failing = false;
+        assert.equal((await f.runSprintSummary({ force: true })).uploaded, true);
+        assert.deepEqual(f.attempts, ['channel', 'sm', 'channel']);
+        assert.equal((await f.store.listItems('sprintReportsDelivery'))[0].fields.State, 'sent');
+    }
+});
 test('mid-sprint summary falls back only before send or after confirmed rejection', async () => {
     for (const field of ['statusCode', 'status']) {
         for (const status of [400, 401, 403, 413, 429]) {
