@@ -104,7 +104,9 @@ connector acknowledgements require inspection rather than an exactly-once claim.
 
 `/standup retry <sprintId>#<yyyy-mm-dd>` targets a retained run, even after midnight
 or the sprint ends, or restores an open live run from its assignment snapshot.
-It resumes pending request delivery, an eligible failed summary or pending blocker
+Before cutoff it resumes pending request delivery; at cutoff it stops waiting for
+undelivered requests, reports absent responders as missed and preserves accepted
+updates. It can recover an eligible failed summary or pending blocker
 follow-up without creating a new daily run. Legacy rows and uncertain/partial
 summary deliveries require inspection. Summary cards preserve an empty optional
 blocker description as `Blocked (no details provided)` and still mention the SM.

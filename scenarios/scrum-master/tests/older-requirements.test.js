@@ -88,7 +88,7 @@ test('independent standup workers fan out once after competing for the same dail
         conversationReference: { conversation: { id: 'dm' } },
     };
     const mocks = {
-        '../config': { getJiraMode: () => 'live', getScheduleConfig: () => ({ timezone: 'UTC', cutoffHours: 0 }) },
+        '../config': { getJiraMode: () => 'live', getScheduleConfig: () => ({ timezone: 'UTC', cutoffHours: 4 }) },
         '../services/sharepoint': sp,
         '../services/team-roster': {
             listTeamMembers: async () => {

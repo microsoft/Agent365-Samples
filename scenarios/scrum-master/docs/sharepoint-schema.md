@@ -106,6 +106,10 @@ failures and non-408 4xx rejections return to `pending`; retries skip `sent` row
 Ambiguous sends retain `uncertain`, while crashes or post-send persistence failures
 can retain `claimed`. Inspect Teams before marking such rows `sent` or returning
 them to `pending`; never reset a claim merely because a retry fired.
+Once the response cutoff is reached, these delivery claims no longer block
+summary finalization. Requests are not replayed after cutoff, accepted responses
+remain included, and nonresponders are listed as missed. Finalization leaves the
+delivery records unchanged, including `pending`, `claimed` and `uncertain` states.
 
 ### `SMA_StandupResponses`
 

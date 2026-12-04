@@ -152,7 +152,7 @@ test('standup expands inherited subtasks, coalesces triggers, and finalizes once
     let reconciliations = 0;
     let sprintId = 778899;
     await withModule('../src/handlers/standup', {
-        '../config': { getJiraMode: () => 'live', getScheduleConfig: () => ({ cutoffHours: 0, timezone: 'UTC' }) },
+        '../config': { getJiraMode: () => 'live', getScheduleConfig: () => ({ cutoffHours: 4, timezone: 'UTC' }) },
         '../services/sharepoint': {
             findByTitle: async (_list, title) => records.get(title) ?? null,
             findByField: async () => [],

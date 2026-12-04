@@ -602,7 +602,12 @@ also model-driven and is never used for inbound email.
   delivery row conditionally claimed before sending. Confirmed failures remain
   pending and return HTTP 500; retries resume only those members, also after restart.
   Sent rows are not replayed. Claimed/uncertain sends require operator verification,
-  not an automatic replay. Finalization waits for successful request fan-out.
+  not an automatic replay. Before cutoff, finalization waits for successful
+  request fan-out. At cutoff, missing responders are reported missed and
+  accepted responses can be finalized despite undelivered requests. No new
+  request send starts after cutoff, including a proactive turn acquired after
+  the deadline. Pending/uncertain claims are retained, not replayed or marked sent.
+  This applies to timers, daily triggers and explicit recovery after restart.
   Open snapshots restore accepted responses and rearm the cutoff; legacy runs
   without a snapshot require manual inspection.
 - **Mock blocker follow-up stays local.** The captured anonymous Playground

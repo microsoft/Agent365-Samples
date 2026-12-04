@@ -390,15 +390,26 @@ async function loadStandup(standupId: string): Promise<StandupSession | undefine
 function resumeStandupFanout(session: StandupSession, members?: TeamMember[]): Promise<void> {
     const pending = pendingFanouts.get(session);
     if (pending) return pending;
+    if (Date.now() >= Date.parse(session.cutoffUtc)) {
+        finishStandupFanoutAtCutoff(session);
+        return Promise.resolve();
+    }
     const work = sendPendingStandupRequests(session, members).finally(() => { pendingFanouts.delete(session); });
     pendingFanouts.set(session, work);
     return work;
+}
+
+function finishStandupFanoutAtCutoff(session: StandupSession): void {
+    session.fanoutPending = false;
+    const missed = [...session.expectedResponders].filter(id => !session.responses.has(id));
+    console.warn(`[standup] Cutoff reached for ${session.standupId}; request delivery no longer blocks finalization. ${missed.length} nonresponder(s) will be reported missed. Delivery claims are retained without replay.`);
 }
 
 async function sendPendingStandupRequests(session: StandupSession, initialMembers?: TeamMember[]): Promise<void> {
     const members = initialMembers ?? await listTeamMembers();
     const failures: string[] = [];
     for (const aadId of session.expectedResponders) {
+        if (Date.now() >= Date.parse(session.cutoffUtc)) break;
         if (session.unreachable.has(aadId) || session.sentTo.has(aadId)) continue;
         try {
             await deliverStandupRequest(session.standupId, aadId, async (started, rejected) => {
@@ -412,6 +423,9 @@ async function sendPendingStandupRequests(session: StandupSession, initialMember
                     assigneeAadId: aadId, items: session.itemsByAssignee.get(aadId) ?? [],
                 });
                 return deliverStandup(session.standupId, member.conversationReference, async ctx => {
+                    if (Date.now() >= Date.parse(session.cutoffUtc)) {
+                        throw new Error('Standup cutoff reached before request delivery started.');
+                    }
                     started();
                     try {
                         await ctx.sendActivity({ type: 'message', attachments: [card] } as Partial<Activity> as Activity);
@@ -428,6 +442,11 @@ async function sendPendingStandupRequests(session: StandupSession, initialMember
         } catch (error) {
             failures.push(error instanceof Error ? error.message : String(error));
         }
+    }
+    if (Date.now() >= Date.parse(session.cutoffUtc)) {
+        if (failures.length) console.warn(`[standup] Request failures at cutoff for ${session.standupId}: ${failures.join('; ')}`);
+        finishStandupFanoutAtCutoff(session);
+        return;
     }
     if (failures.length) {
         const message = `Standup ${session.standupId} fan-out incomplete (${session.sentTo.size} delivered): ${failures.join('; ')}`;

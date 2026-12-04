@@ -299,9 +299,13 @@ New snapshots are JSON documents in the existing `SprintReports` library;
 JSON in a size-limited text column. Existing inline snapshots remain readable.
 The document upload must succeed before the run is claimed or any card is sent.
 Each reachable member has a unique `SMA_StandupDeliveries.DeliveryKey`.
-Request failures return HTTP 500 until all reachable members have confirmed
-delivery. Daily retries and `/standup retry <standupId>` resume only pending
-members, including after restart; already-sent cards are not repeated.
+Before cutoff, request failures return HTTP 500 until all reachable members have
+confirmed delivery. Daily retries and `/standup retry <standupId>` resume only
+pending members, including after restart; already-sent cards are not repeated.
+At cutoff, request delivery stops blocking finalization: accepted responses are
+summarized and absent responders are reported missed, even if a request remains
+undelivered or uncertain. New request sends do not start after cutoff, and
+existing delivery claims are retained without replay.
 Open runs with a snapshot restore assignments, accepted responses and the cutoff
 timer. Legacy runs without a snapshot still require manual inspection.
 Ordinary triggers target only the active sprint's current UTC day's run; the
@@ -414,6 +418,10 @@ Do not delete or reset a claim merely because a timer/card action was retried.
   delivery `sent`; reset to `pending` only after confirming no card was delivered.
   Do not delete the run or delivery claim. Legacy rows without a snapshot are not
   automatically resumed.
+  At cutoff, failed/uncertain request delivery no longer prevents the summary
+  or blocker follow-up. Missing responses remain missed; a failed send does not
+  imply the member never installed the agent. Delivery records are not reset
+  or falsely marked sent merely to finish the standup.
   Before upgrading an existing deployment, pause **all** agent workers and run
   `npm run setup:sharepoint` with the live site's configuration. The script
   validates distinct nonempty legacy Titles, backfills `RunKey` from `Title`,

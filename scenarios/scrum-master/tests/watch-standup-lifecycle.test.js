@@ -819,6 +819,7 @@ test('live Story under a foreign-project epic expands subtasks without exposing 
                 apiToken: 'fixture-token', boardId: 7, projectKey: 'TEAM',
             });
             await withStandup({
+                '../config': { getScheduleConfig: () => ({ timezone: 'UTC', cutoffHours: 4 }) },
                 '../services/jira': { getJiraClient: () => jira },
                 '../services/team-roster': { listTeamMembers: async () => members, isReachable: () => true },
                 '../services/proactive': { sendProactive: async (reference, logic) => {

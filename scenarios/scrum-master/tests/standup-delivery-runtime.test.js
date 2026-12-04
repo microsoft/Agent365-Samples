@@ -302,6 +302,158 @@ function deferred() {
     return { promise, resolve };
 }
 
+test('cutoff summarizes accepted responses despite an undeliverable request on timer, daily and explicit recovery paths', async t => {
+    for (const mode of ['timer', 'daily', 'explicit', 'restart']) {
+        t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-04T09:00:00Z') });
+        const cards = require('../src/cards/standup-summary.card');
+        let summaries = 0, chases = 0, rendered;
+        const f = fixture(async (user, logic) => {
+            try {
+                await logic({
+                    activity: { getConversationReference: () => f.members.find(member => member.AadObjectId === user).conversationReference },
+                    sendActivity: async () => {
+                        if (user === 'b') throw Object.assign(new Error('Uninstalled agent'), { statusCode: 403 });
+                    },
+                });
+                return { ok: true };
+            } catch (error) { return { ok: false, error: error.message }; }
+        });
+        f.members[0].Role = 'SM';
+        const id = sessions.makeStandupId(f.id);
+        const overrides = {
+            '../cards/standup-summary.card': {
+                ...cards, buildStandupSummaryCard: params => {
+                    summaries++;
+                    rendered = params;
+                    return cards.buildStandupSummaryCard(params);
+                },
+            },
+            './reconcile': { reconcileAfterStandup: async () => ({ autoApplied: [], needsConfirm: [], errors: [] }) },
+            './chase': { chaseAfterStandup: async () => { chases++; } },
+        };
+        try {
+            await f.run(async standup => {
+                await assert.rejects(standup.triggerStandup({ source: 'http' }), /fan-out incomplete.*Uninstalled agent/);
+                assert.equal(summaries, 0);
+                assert.equal(sessions.getSession(id).fanoutPending, true);
+                const items = [{ issueKey: 'WORK-a', update: 'Accepted update with blocker', hasBlocker: true, blockerText: 'Dependency' }];
+                sessions.getSession(id).responses.set('a', { userAadId: 'a', submittedUtc: new Date().toISOString(), items });
+                await f.sp.createItem('standupResponses', {
+                    Title: `${id}#a`, StandupId: id, UserAadId: 'a',
+                    SubmittedUtc: new Date().toISOString(), Items: JSON.stringify(items),
+                });
+                if (mode === 'restart') {
+                    sessions.removeSession(id);
+                    return;
+                }
+                if (mode !== 'timer') {
+                    clearTimeout(sessions.getSession(id).cutoffTimer);
+                    sessions.getSession(id).cutoffTimer = undefined;
+                }
+                t.mock.timers.tick(4 * 3600_000);
+                if (mode === 'daily') await standup.triggerStandup({ source: 'http' });
+                if (mode === 'explicit') await standup.triggerStandup({ source: 'command', retryStandupId: id });
+                for (let i = 0; i < 20 && sessions.getSession(id); i++) await new Promise(resolve => setImmediate(resolve));
+            }, overrides);
+            if (mode === 'restart') {
+                t.mock.timers.tick(4 * 3600_000);
+                await f.run(async standup => {
+                    await standup.triggerStandup({ source: 'command', retryStandupId: id });
+                }, overrides);
+            }
+            assert.equal(summaries, 1, mode);
+            assert.equal(chases, 1, mode);
+            assert.equal(rendered.respondedCount, 1);
+            assert.equal(rendered.expectedCount, 2);
+            assert.equal(rendered.updatesByPerson[0].items[0].update, 'Accepted update with blocker');
+            assert.deepEqual(rendered.missed.map(person => person.displayName), ['b']);
+            assert.equal(rendered.missed[0].neverInstalled, false, 'A failed send is missed, not falsely reported as never installed');
+            assert.equal(sessions.getSession(id), undefined);
+            assert.equal(f.attempts.filter(user => user === 'b').length, 1, 'No failed request may be resent after cutoff');
+            assert.equal(f.sp.rows.get(`standupDeliveries:${id}#b`).fields.State, 'pending');
+            assert.equal(f.sp.rows.get(`standupSessions:${id}`).fields.State, 'summarized');
+        } finally { f.cleanup(); t.mock.timers.reset(); }
+    }
+});
+
+test('request acquisition crossing cutoff does not start a late send or block summary delivery', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-04T09:00:00Z') });
+    const entered = deferred(), release = deferred();
+    let deliveryStarts = 0, lateSends = 0, chases = 0;
+    const f = fixture(async (_user, logic) => {
+        if (++deliveryStarts === 1) {
+            entered.resolve();
+            await release.promise;
+        }
+        try {
+            await logic({
+                activity: { getConversationReference: () => f.members[0].conversationReference },
+                sendActivity: async activity => {
+                    if (activity.attachments?.[0]?.assigneeAadId) lateSends++;
+                },
+            });
+            return { ok: true };
+        } catch (error) { return { ok: false, error: error.message }; }
+    });
+    f.members[0].Role = 'SM';
+    const id = sessions.makeStandupId(f.id);
+    try {
+        await f.run(async standup => {
+            const starting = standup.triggerStandup({ source: 'http' });
+            await entered.promise;
+            clearTimeout(sessions.getSession(id).cutoffTimer);
+            sessions.getSession(id).cutoffTimer = undefined;
+            t.mock.timers.tick(4 * 3600_000);
+            const finalizing = standup.summarizeStandup(sessions.getSession(id));
+            release.resolve();
+            await Promise.all([starting, finalizing]);
+            assert.equal(lateSends, 0);
+            assert.equal(chases, 1);
+            assert.equal(sessions.getSession(id), undefined);
+            assert.equal(f.sp.rows.get(`standupDeliveries:${id}#a`).fields.State, 'pending');
+            assert.equal(f.sp.rows.has(`standupDeliveries:${id}#b`), false);
+        }, {
+            './reconcile': { reconcileAfterStandup: async () => ({ autoApplied: [], needsConfirm: [], errors: [] }) },
+            './chase': { chaseAfterStandup: async () => { chases++; } },
+        });
+    } finally { release.resolve(); f.cleanup(); }
+});
+
+test('uncertain request claims do not block cutoff finalization or get replayed', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-04T09:00:00Z') });
+    let chases = 0, finalizing = false;
+    const f = fixture(async (_user, logic) => {
+        try {
+            await logic({
+                activity: { getConversationReference: () => f.members[0].conversationReference },
+                sendActivity: async () => {
+                    if (!finalizing) throw new Error('Acknowledgement lost after acceptance');
+                },
+            });
+            return { ok: true };
+        } catch (error) { return { ok: false, error: error.message }; }
+    });
+    f.members[0].Role = 'SM';
+    const id = sessions.makeStandupId(f.id);
+    try {
+        await f.run(async standup => {
+            await assert.rejects(standup.triggerStandup({ source: 'http' }), /is uncertain/);
+            const session = sessions.getSession(id);
+            clearTimeout(session.cutoffTimer);
+            session.cutoffTimer = undefined;
+            t.mock.timers.tick(4 * 3600_000);
+            finalizing = true;
+            await standup.summarizeStandup(session);
+            assert.equal(chases, 1);
+            assert.deepEqual(f.attempts, ['a', 'b', 'a']);
+            for (const user of ['a', 'b']) assert.equal(f.sp.rows.get(`standupDeliveries:${id}#${user}`).fields.State, 'uncertain');
+        }, {
+            './reconcile': { reconcileAfterStandup: async () => ({ autoApplied: [], needsConfirm: [], errors: [] }) },
+            './chase': { chaseAfterStandup: async () => { chases++; } },
+        });
+    } finally { f.cleanup(); }
+});
+
 test('daily and explicit recovery share one restored session, fan-out and summary', async () => {
     const readStarted = deferred(), releaseRead = deferred(), summaryStarted = deferred(), releaseSummary = deferred();
     let recovering = false, summaries = 0, responseReads = 0;
