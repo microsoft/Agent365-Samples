@@ -334,6 +334,9 @@ Manual fallback exposes each MCP input schema's properties and required fields
 to Semantic Kernel rather than advertising a generic `kwargs` argument.
 It advertises both JSON and SSE response formats and uses the matching JSON-RPC
 envelope from either format for initialization, discovery, and tool invocation.
+Every manual RPC has a 30-second overall deadline in addition to HTTP inactivity
+timeouts. SSE heartbeats do not reset this deadline. Expiry closes the streaming
+response, propagates the timeout, and releases turn-owned MCP sessions during cleanup.
 
 ## Authentication
 
@@ -403,7 +406,13 @@ forcibly interrupted, so their worker slots remain reserved until they finish.
 An identity-endpoint acquisition failure uses a 60-second retry backoff. A local
 worker-capacity miss does not: the next turn can retry as soon as a slot is free.
 The bounded hosting transport follows the installed MSAL hosting credential
-configuration (SDK 1.9+); non-MSAL providers and Service Fabric managed identity
+configuration for the blueprint assertion (SDK 1.9+): client secret, PFX certificate,
+user-assigned managed identity through Identity Proxy Manager or a federated
+credential, and workload-identity token files. The final agent-instance
+Observability API token exchange always uses `login.microsoftonline.com` and the
+public-cloud Observability audience. **This sample's telemetry is public-cloud
+only**; configuring a sovereign-cloud authority for the hosting connection does
+not make the final hop sovereign-cloud compatible. Non-MSAL providers and Service Fabric managed identity
 are not supported for telemetry and report acquisition failures without disabling
 workload processing. Tooling 2.0+ supplies per-audience authorization context.
 Offline replay is disabled during the migration from delegated telemetry.
@@ -418,6 +427,16 @@ The blueprint metadata defaults to the hosting connection's client ID; an option
 `AGENT_BLUEPRINT_ID` overrides it. Never set `AGENT_ID` to the blueprint ID.
 AI Teammates resolve their agent identity from the incoming activity. Playground turns
 without a valid agent/tenant identity skip A365 scopes rather than inventing identities.
+
+For **AI Teammates**, complete the `Agent365.Observability.OtelWrite` **application
+role** assignment/admin-consent step printed by your CLI onboarding flow when
+present; this is the authorization setup used for this sample's live validation.
+Roleless AI Teammate export has not been validated by this sample. Current
+[Agent 365 authorization guidance](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/observability-concepts#scopes-and-consent)
+allows registered agent instances to export on S2S without that role; unregistered
+identities require it. If export returns 403, verify registration and token identity
+before applying any administrator-directed application-role fallback. Do not use
+a delegated telemetry token or grant delegated consent as an S2S fix.
 
 Enable the A365 exporter for production:
 
@@ -471,7 +490,7 @@ on both Windows and Ubuntu.
 
 | Issue                              | Solution                                                                                       |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `401 Unauthorized` in Playground | Set `AUTH_HANDLER_NAME=` (empty) and `USE_AGENTIC_AUTH=false`                              |
+| `401 Unauthorized` in Playground | Set `ENVIRONMENT=Development`, `AUTH_HANDLER_NAME=` (empty), and `USE_AGENTIC_AUTH=false` |
 | MCP tools not loading              | In Development, refresh both the gateway `BEARER_TOKEN` and audience-specific `BEARER_TOKEN_MCP_MAILTOOLS` using the Quick Start commands; in Production, verify agentic permissions |
 | Slow response during tool setup | Each turn opens fresh authenticated MCP sessions; check gateway/token/server latency |
 | `Import could not be resolved`   | Run `uv sync` or `pip install -e .` to install all dependencies                            |

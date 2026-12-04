@@ -16,9 +16,9 @@ Any `scp` claim is rejected, even if it is empty or the token also contains appl
 
 ## Sample provider scope
 
-The .NET, Python, and Node.js sample providers are intentionally simple and single-instance: they export for one statically configured tenant and agent instance. Configure the agent instance client ID, not the blueprint ID, service-principal object ID, or agent-user ID.
+The dedicated .NET, Python, and Node.js sample token providers are intentionally simple and single-instance: they export for one statically configured tenant and agent instance. Configure the agent instance client ID, not the blueprint ID, service-principal object ID, or agent-user ID. The [Python Semantic Kernel sample](../python/semantic-kernel/sample-agent/README.md#observability) instead resolves each turn's runtime agent/tenant and reuses the hosting connection with bounded per-identity caches.
 
-These sample providers need their own copy of the blueprint credential. The Python and Node.js samples only include a client-secret development flow and have no managed-identity option; the .NET samples can use a managed-identity assertion for the blueprint credential. All providers currently request tokens from `login.microsoftonline.com`, so sovereign clouds need provider changes before use.
+The dedicated providers need their own copy of the blueprint credential. The dedicated Python and Node.js providers include a client-secret development flow; .NET providers can use a managed-identity assertion. Python Semantic Kernel also supports the hosting connection's client secret, PFX certificate, user-assigned managed identity (Identity Proxy Manager or federated credential), or workload-identity token file for the blueprint assertion. Its bounded telemetry transport excludes non-MSAL providers and Service Fabric managed identity. Its final agent-instance token exchange still uses `login.microsoftonline.com` and the public-cloud audience even when the hosting connection has a custom authority. Sovereign clouds need provider changes before use.
 
 For production deployments that can serve multiple hired instances or tenants, implement a per-agent/per-tenant cache and reuse the hosting connection credential for that turn's agent identity. Do not rewrite incoming baggage to fit a static configuration.
 
@@ -43,7 +43,9 @@ Enable export explicitly. Keep the checked-in placeholders for local/Playground 
 
 For local development with a secret, set `UseManagedIdentity=false` and provide `Agent365Observability:BlueprintClientSecret` through user secrets or `Agent365Observability__BlueprintClientSecret`.
 
-### Python and Node.js
+### Dedicated Python and Node.js token providers
+
+These settings apply to the dedicated single-instance providers, **not** to Python Semantic Kernel.
 
 ```dotenv
 ENABLE_A365_OBSERVABILITY_EXPORTER=true
@@ -55,9 +57,22 @@ AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
 
 The Python `microsoft-opentelemetry` distro gates its A365 HTTP exporter on `ENABLE_A365_OBSERVABILITY_EXPORTER` or `a365_enable_observability_exporter`; when disabled, A365 span enrichment can remain enabled without sending data to A365.
 
+### Python Semantic Kernel hosting-connection provider
+
+```dotenv
+ENABLE_A365_OBSERVABILITY_EXPORTER=true
+CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID=<<BLUEPRINT_CLIENT_ID>>
+CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID=<<AGENT_HOME_TENANT_ID>>
+CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTSECRET=<<BLUEPRINT_CLIENT_SECRET>>
+```
+
+The secret above is the local client-secret option. For certificate, user-assigned managed identity/federated, or workload identity, configure the corresponding SDK hosting credential instead; see the [sample's authentication and telemetry guidance](../python/semantic-kernel/sample-agent/README.md#observability). Runtime identity comes from the authenticated activity. This sample does not read `AGENT365_OBS_*`; do not configure those variables expecting them to affect its exporter.
+
 ## AI Teammates
 
 AI Teammate S2S export without the `Agent365.Observability.OtelWrite` application-role step has not been validated. For AI Teammates, complete the OtelWrite application-role assignment that `a365 setup all --aiteammate` prints.
+
+This is the validated sample onboarding baseline, not a universal requirement for every registered identity. Current [Agent 365 guidance](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/observability-concepts#scopes-and-consent) permits registered agent instances to use roleless S2S tokens; unregistered identities require the application role. Check registration and token identity on 403 before an administrator applies the application-role fallback. Delegated permissions/tokens are not a fix for the S2S route.
 
 ## Offline validation
 

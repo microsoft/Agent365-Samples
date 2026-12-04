@@ -39,7 +39,96 @@ class OpenStream(httpx.AsyncByteStream):
         self.closed = True
 
 
+class HeartbeatStream(httpx.AsyncByteStream):
+    def __init__(self):
+        self.closed = False
+        self.heartbeats = 0
+
+    async def __aiter__(self):
+        while True:
+            self.heartbeats += 1
+            yield b": keepalive\n\n"
+            await asyncio.sleep(0.001)
+
+    async def aclose(self):
+        self.closed = True
+
+
 class McpTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_complete_rpc_deadline_expires_despite_continuous_sse_heartbeats(self):
+        for method in ("initialize", "tools/list", "tools/call"):
+            with self.subTest(method=method):
+                stream = HeartbeatStream()
+
+                def respond(request):
+                    return httpx.Response(
+                        200, headers={"content-type": "text/event-stream"}, stream=stream,
+                    )
+
+                with patch("mcp_tool_registration_service.MANUAL_RPC_TIMEOUT_SECONDS", 0.2):
+                    async with httpx.AsyncClient(
+                        transport=httpx.MockTransport(respond), timeout=0.02,
+                    ) as client:
+                        async with asyncio.timeout(2):
+                            with self.assertRaises(TimeoutError):
+                                await McpToolRegistrationService._send_mcp_request(
+                                    client, URL, method, {}, HEADERS,
+                                )
+                self.assertGreater(stream.heartbeats, 1)
+                self.assertTrue(stream.closed)
+
+    async def test_manual_setup_deadline_unwinds_response_and_turn_session_cleanup(self):
+        from agent import SemanticKernelAgent
+
+        client_type = httpx.AsyncClient
+        for stalled_method in ("initialize", "notifications/initialized", "tools/list"):
+            with self.subTest(stalled_method=stalled_method):
+                stream = HeartbeatStream()
+                deletes = []
+                service = McpToolRegistrationService()
+                service._server_configs = [SimpleNamespace(mcp_server_name="mail", url=URL)]
+                service._server_headers = {"mail": HEADERS}
+                service.discover_servers = AsyncMock()
+                service._create_plugin = Mock(side_effect=ImportError("synthetic missing connector"))
+
+                def respond(request):
+                    if request.method == "DELETE":
+                        deletes.append(request.headers["mcp-session-id"])
+                        return httpx.Response(204)
+                    rpc = json.loads(request.content)
+                    if rpc["method"] == stalled_method:
+                        return httpx.Response(
+                            200, headers={
+                                "content-type": "text/event-stream",
+                                "mcp-session-id": "synthetic-session",
+                            }, stream=stream,
+                        )
+                    if rpc["method"] == "notifications/initialized":
+                        return httpx.Response(202)
+                    return httpx.Response(
+                        200, headers={"mcp-session-id": "synthetic-session"},
+                        json={"id": rpc["id"], "result": {}},
+                    )
+
+                agent = SemanticKernelAgent.__new__(SemanticKernelAgent)
+                with patch.dict(os.environ, {
+                    "ENVIRONMENT": "Production", "USE_AGENTIC_AUTH": "true",
+                    "SKIP_TOOLING_ON_ERRORS": "false",
+                }), patch(
+                    "mcp_tool_registration_service.MANUAL_RPC_TIMEOUT_SECONDS", 0.2,
+                ), patch("agent.McpToolRegistrationService", return_value=service), patch(
+                    "httpx.AsyncClient", side_effect=lambda **kw: client_type(
+                        transport=httpx.MockTransport(respond), **kw,
+                    ),
+                ):
+                    async with asyncio.timeout(2):
+                        with self.assertRaises(TimeoutError):
+                            await agent.setup_mcp_tools(None, "AGENTIC", None, Kernel())
+                self.assertGreater(stream.heartbeats, 1)
+                self.assertTrue(stream.closed)
+                self.assertEqual(deletes, ["synthetic-session"])
+                self.assertEqual(service._manual_sessions, [])
+
     async def test_native_connector_registers_real_kernel_plugin_and_invokes_tool(self):
         session = SimpleNamespace(
             _request_id=1,

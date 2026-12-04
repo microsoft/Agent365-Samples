@@ -32,6 +32,8 @@ from microsoft_agents_a365.tooling.utils.utility import (
     resolve_token_scope_for_server,
 )
 
+MANUAL_RPC_TIMEOUT_SECONDS = 30.0
+
 
 def _is_explicit_development() -> bool:
     return is_development()
@@ -348,15 +350,16 @@ class McpToolRegistrationService:
                     headers_with_session["mcp-session-id"] = session_id
 
                 # Send initialized notification
-                notification_response = await client.post(
-                    server_url,
-                    json={
-                        "jsonrpc": "2.0",
-                        "method": "notifications/initialized",
-                    },
-                    headers=headers_with_session,
-                )
-                notification_response.raise_for_status()
+                async with asyncio.timeout(MANUAL_RPC_TIMEOUT_SECONDS):
+                    notification_response = await client.post(
+                        server_url,
+                        json={
+                            "jsonrpc": "2.0",
+                            "method": "notifications/initialized",
+                        },
+                        headers=headers_with_session,
+                    )
+                    notification_response.raise_for_status()
 
                 tools = []
                 params = {}
@@ -423,7 +426,7 @@ class McpToolRegistrationService:
         request_id = str(uuid.uuid4())
         headers = {key: value for key, value in headers.items() if key.lower() != "accept"}
         headers["Accept"] = "application/json, text/event-stream"
-        async with client.stream(
+        async with asyncio.timeout(MANUAL_RPC_TIMEOUT_SECONDS), client.stream(
             "POST", server_url,
             json={
                 "jsonrpc": "2.0",
