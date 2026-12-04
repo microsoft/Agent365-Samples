@@ -1,0 +1,27 @@
+{
+    "name": "sma-azure-functions",
+    "version": "1.0.0",
+    "description": "Scheduled timers for the Scrum Master Assistant: kicks the async standup and the nightly warn+report check.",
+    "main": "dist/{index.js,functions/*.js}",
+    "scripts": {
+        "build": "tsc",
+        "watch": "tsc -w",
+        "start": "func start",
+        "clean": "rimraf dist node_modules"
+    },
+    "dependencies": {
+        "@azure/functions": "^4.5.0",
+        "axios": "^1.18.1",
+        "cross-spawn": "git+https://github.com/moxystudio/node-cross-spawn.git#515dc55a97592a3d96745b8ed47d084baff00f1f",
+        "follow-redirects": "git+https://github.com/follow-redirects/follow-redirects.git#7130c835c45e71dcce25fcc999febe14c97ef64d"
+    },
+    "devDependencies": {
+        "@types/node": "^20.14.9",
+        "rimraf": "^5.0.0",
+        "typescript": "^5.9.2"
+    },
+    "overrides": {
+        "cross-spawn": "$cross-spawn",
+        "follow-redirects": "$follow-redirects"
+    }
+}
