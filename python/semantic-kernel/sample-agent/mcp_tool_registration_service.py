@@ -35,6 +35,46 @@ from microsoft_agents_a365.tooling.utils.utility import (
 MANUAL_RPC_TIMEOUT_SECONDS = 30.0
 
 
+def _resolve_local_schema_refs(schema: dict) -> dict:
+    """Inline local references before SK extracts separate parameter schemas."""
+    def resolve(value, active_refs=()):
+        if isinstance(value, list):
+            return [resolve(item, active_refs) for item in value]
+        if not isinstance(value, dict):
+            return value
+        if "$ref" in value:
+            reference = value["$ref"]
+            if not isinstance(reference, str) or not reference.startswith("#/"):
+                raise ValueError("Manual MCP schemas require local JSON Pointer references")
+            if reference in active_refs:
+                raise ValueError("Recursive references are unsupported in manual MCP schemas")
+            target = schema
+            try:
+                for part in reference[2:].split("/"):
+                    key = part.replace("~1", "/").replace("~0", "~")
+                    target = target[int(key)] if isinstance(target, list) else target[key]
+            except (KeyError, IndexError, TypeError, ValueError) as error:
+                raise ValueError("Unresolved local reference in manual MCP schema") from error
+            resolved = resolve(target, (*active_refs, reference))
+            siblings = resolve(
+                {key: item for key, item in value.items() if key != "$ref"}, active_refs,
+            )
+            return {"allOf": [resolved, siblings]} if siblings else resolved
+        result = {}
+        for key, item in value.items():
+            if key in ("$defs", "definitions"):
+                continue
+            if key in ("properties", "patternProperties", "dependentSchemas"):
+                result[key] = {name: resolve(child, active_refs) for name, child in item.items()}
+            elif key in ("const", "enum", "default", "examples"):
+                result[key] = item
+            else:
+                result[key] = resolve(item, active_refs)
+        return result
+
+    return resolve(schema)
+
+
 def _is_explicit_development() -> bool:
     return is_development()
 
@@ -514,6 +554,7 @@ class McpToolRegistrationService:
         """
         from semantic_kernel.functions import KernelFunctionFromMethod, KernelParameterMetadata, kernel_function
 
+        input_schema = _resolve_local_schema_refs(input_schema)
         headers = dict(headers)
         if session_id:
             headers["mcp-session-id"] = session_id

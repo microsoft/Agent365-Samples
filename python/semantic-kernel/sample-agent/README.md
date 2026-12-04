@@ -332,6 +332,9 @@ Connection and manual-registration failures propagate. Only Development with
 plugins are removed and their sessions closed. Production always fails the turn.
 Manual fallback exposes each MCP input schema's properties and required fields
 to Semantic Kernel rather than advertising a generic `kwargs` argument.
+Local JSON Pointer references are resolved against the complete MCP input schema,
+including root `$defs`/`definitions`, before parameter extraction. Invalid,
+external, or recursive references fail explicitly in the manual fallback.
 It advertises both JSON and SSE response formats and uses the matching JSON-RPC
 envelope from either format for initialization, discovery, and tool invocation.
 Every manual RPC has a 30-second overall deadline in addition to HTTP inactivity

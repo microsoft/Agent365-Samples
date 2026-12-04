@@ -198,6 +198,93 @@ class ReviewMcpTests(unittest.IsolatedAsyncioTestCase):
             await kernel.invoke(plugin_name="mail", function_name="send", arguments=KernelArguments())
         self.assertEqual(service._send_mcp_request.await_count, 1)
 
+    async def test_manual_fallback_resolves_nested_root_definitions_before_model_schema(self):
+        from copy import deepcopy
+        from semantic_kernel.connectors.ai.function_calling_utils import (
+            kernel_function_metadata_to_function_call_format,
+        )
+        schema = {
+            "type": "object",
+            "$defs": {
+                "Address/Value": {"type": "string", "format": "email"},
+                "Recipient": {
+                    "type": "object",
+                    "properties": {"address": {"$ref": "#/$defs/Address~1Value"}},
+                    "required": ["address"],
+                },
+            },
+            "properties": {
+                "recipients": {"type": "array", "items": {"$ref": "#/$defs/Recipient"}},
+                "primary": {"$ref": "#/$defs/Recipient"},
+            },
+            "required": ["recipients"],
+        }
+        original = deepcopy(schema)
+        requests = []
+
+        def respond(request):
+            payload = json.loads(request.content)
+            requests.append(payload)
+            if payload["method"] == "notifications/initialized":
+                return httpx.Response(202)
+            result = {}
+            if payload["method"] == "tools/list":
+                result = {"tools": [{"name": "send", "description": "Synthetic send", "inputSchema": schema}]}
+            elif payload["method"] == "tools/call":
+                self.assertEqual(payload["params"]["arguments"], {
+                    "recipients": [{"address": "synthetic@example.invalid"}],
+                })
+                result = {"content": [{"type": "text", "text": "done"}]}
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": payload["id"], "result": result})
+
+        service, kernel = self.service(), Kernel()
+        client_type = httpx.AsyncClient
+        with patch("httpx.AsyncClient", side_effect=lambda **kwargs: client_type(
+            transport=httpx.MockTransport(respond), **kwargs,
+        )):
+            self.assertTrue(await service._register_mcp_tools_manually(
+                kernel, "mail", "https://example.invalid", {"Authorization": "Bearer synthetic"},
+            ))
+            function = kernel.plugins["mail"].functions["send"]
+            advertised = kernel_function_metadata_to_function_call_format(function.metadata)
+            parameters = advertised["function"]["parameters"]
+            address = parameters["properties"]["recipients"]["items"]["properties"]["address"]
+            self.assertEqual(address, {"type": "string", "format": "email"})
+            self.assertNotIn("$ref", json.dumps(advertised))
+            self.assertEqual(parameters["required"], ["recipients"])
+            result = await kernel.invoke(
+                plugin_name="mail", function_name="send",
+                arguments=KernelArguments(recipients=[{"address": "synthetic@example.invalid"}]),
+            )
+        self.assertEqual(str(result), "done")
+        self.assertEqual(schema, original)
+        self.assertEqual(requests[-1]["method"], "tools/call")
+
+    def test_manual_schema_reference_failures_are_explicit_and_literals_unchanged(self):
+        from mcp_tool_registration_service import _resolve_local_schema_refs
+        for reference in ("#/$defs/missing", "https://example.invalid/schema", "#/$defs/Recursive"):
+            schema = {
+                "$defs": {"Recursive": {"$ref": "#/$defs/Recursive"}},
+                "properties": {"value": {"$ref": reference}},
+            }
+            with self.subTest(reference=reference), self.assertRaises(ValueError):
+                _resolve_local_schema_refs(schema)
+        literal = {"$ref": "literal data", "definitions": "literal value"}
+        schema = {
+            "$defs": {"Value": {"type": "string"}},
+            "properties": {
+                "definitions": {"$ref": "#/$defs/Value"},
+                "payload": {"type": "object", "default": literal},
+                "named": {"$ref": "#/$defs/Value", "description": "Synthetic description"},
+            },
+        }
+        resolved = _resolve_local_schema_refs(schema)
+        self.assertEqual(resolved["properties"]["definitions"], {"type": "string"})
+        self.assertEqual(resolved["properties"]["payload"]["default"], literal)
+        self.assertEqual(resolved["properties"]["named"], {
+            "allOf": [{"type": "string"}, {"description": "Synthetic description"}],
+        })
+
     async def test_manual_fallback_preserves_failures_and_distinguishes_empty_tools(self):
         client_type = httpx.AsyncClient
         url = "https://example.invalid"
