@@ -302,6 +302,9 @@ Each reachable member has a unique `SMA_StandupDeliveries.DeliveryKey`.
 Before cutoff, request failures return HTTP 500 until all reachable members have
 confirmed delivery. Daily retries and `/standup retry <standupId>` resume only
 pending members, including after restart; already-sent cards are not repeated.
+An accepted response also proves the request arrived: that member is counted
+as reached and is not retried, even if the delivery row remains `claimed` or
+`uncertain`. When everyone has responded, the summary can post before cutoff.
 At cutoff, request delivery stops blocking finalization: accepted responses are
 summarized and absent responders are reported missed, even if a request remains
 undelivered or uncertain. New request sends do not start after cutoff, and
@@ -564,5 +567,3 @@ This project has adopted the [Microsoft Open Source Code of Conduct](https://ope
 Copyright (c) Microsoft Corporation. All rights reserved.
 
 Licensed under the MIT License — see the repo-root [`LICENSE.md`](../../LICENSE.md) for details.
-
-![](https://m365-visitor-stats.azurewebsites.net/Agent365-Samples/scenarios/scrum-master)

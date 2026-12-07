@@ -601,9 +601,12 @@ also model-driven and is never used for inbound email.
   Each reachable member has a unique
   delivery row conditionally claimed before sending. Confirmed failures remain
   pending and return HTTP 500; retries resume only those members, also after restart.
-  Sent rows are not replayed. Claimed/uncertain sends require operator verification,
-  not an automatic replay. Before cutoff, finalization waits for successful
-  request fan-out. At cutoff, missing responders are reported missed and
+  Sent rows are not replayed. An accepted response proves receipt and skips that
+  member's request without rewriting their durable delivery claim. Everyone
+  responding therefore allows early finalization even after an uncertain send.
+  Otherwise, claimed/uncertain sends require operator verification, not replay.
+  Before cutoff, finalization waits for successful request fan-out or accepted
+  responses from those recipients. At cutoff, missing responders are reported missed and
   accepted responses can be finalized despite undelivered requests. No new
   request send starts after cutoff, including a proactive turn acquired after
   the deadline. Pending/uncertain claims are retained, not replayed or marked sent.

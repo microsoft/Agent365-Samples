@@ -410,6 +410,10 @@ async function sendPendingStandupRequests(session: StandupSession, initialMember
     const failures: string[] = [];
     for (const aadId of session.expectedResponders) {
         if (Date.now() >= Date.parse(session.cutoffUtc)) break;
+        if (session.responses.has(aadId)) {
+            session.sentTo.add(aadId);
+            continue;
+        }
         if (session.unreachable.has(aadId) || session.sentTo.has(aadId)) continue;
         try {
             await deliverStandupRequest(session.standupId, aadId, async (started, rejected) => {

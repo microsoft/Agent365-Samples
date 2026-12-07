@@ -454,6 +454,83 @@ test('uncertain request claims do not block cutoff finalization or get replayed'
     } finally { f.cleanup(); }
 });
 
+test('accepted responses allow early finalization without replaying uncertain or claimed requests', async t => {
+    for (const state of ['uncertain', 'claimed']) {
+        for (const mode of ['summary', 'daily', 'explicit', 'restart']) {
+            t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-07T09:00:00Z') });
+            let finalizing = false, summaries = 0, chases = 0, rendered;
+            const cards = require('../src/cards/standup-summary.card');
+            const f = fixture(async (user, logic) => {
+                try {
+                    await logic({
+                        activity: { getConversationReference: () => f.members[0].conversationReference },
+                        sendActivity: async () => {
+                            if (!finalizing && user === 'b') throw new Error('Acknowledgement lost');
+                        },
+                    });
+                    return { ok: true };
+                } catch (error) { return { ok: false, error: error.message }; }
+            });
+            f.members[0].Role = 'SM';
+            const id = sessions.makeStandupId(f.id);
+            const overrides = {
+                '../cards/standup-summary.card': {
+                    ...cards, buildStandupSummaryCard: params => {
+                        summaries++;
+                        rendered = params;
+                        return cards.buildStandupSummaryCard(params);
+                    },
+                },
+                './reconcile': { reconcileAfterStandup: async () => ({ autoApplied: [], needsConfirm: [], errors: [] }) },
+                './chase': { chaseAfterStandup: async () => { chases++; } },
+            };
+            try {
+                await f.run(async standup => {
+                    await assert.rejects(standup.triggerStandup({ source: 'http' }), /is uncertain/);
+                    const session = sessions.getSession(id);
+                    f.sp.rows.get(`standupDeliveries:${id}#b`).fields.State = state;
+                    clearTimeout(session.cutoffTimer);
+                    session.cutoffTimer = undefined;
+                    for (const user of ['a', 'b']) {
+                        const response = {
+                            userAadId: user, submittedUtc: new Date().toISOString(),
+                            items: [{ issueKey: `WORK-${user}`, update: `Accepted response ${user}`, hasBlocker: false }],
+                        };
+                        await f.sp.createItem('standupResponses', {
+                            Title: `${id}#${user}`, StandupId: id, UserAadId: user,
+                            SubmittedUtc: response.submittedUtc, Items: JSON.stringify(response.items),
+                        });
+                        session.responses.set(user, response);
+                    }
+                    assert.equal(session.sentTo.has('b'), false);
+                    assert.ok(Date.now() < Date.parse(session.cutoffUtc));
+                    finalizing = true;
+                    if (mode === 'restart') {
+                        sessions.removeSession(id);
+                        return;
+                    }
+                    if (mode === 'summary') await standup.summarizeStandup(session);
+                    if (mode === 'daily') await standup.triggerStandup({ source: 'http' });
+                    if (mode === 'explicit') await standup.triggerStandup({ source: 'command', retryStandupId: id });
+                }, overrides);
+                if (mode === 'restart') {
+                    await f.run(async standup => {
+                        await standup.triggerStandup({ source: 'command', retryStandupId: id });
+                    }, overrides);
+                }
+                assert.equal(summaries, 1, `${state}/${mode}`);
+                assert.equal(chases, 1);
+                assert.equal(rendered.respondedCount, 2);
+                assert.equal(rendered.missed.length, 0);
+                assert.equal(sessions.getSession(id), undefined);
+                assert.equal(sessions.getCompletedSession(id).sentTo, 2);
+                assert.deepEqual(f.attempts, ['a', 'b', 'a'], 'Only the summary may send after responses were accepted');
+                assert.equal(f.sp.rows.get(`standupDeliveries:${id}#b`).fields.State, state);
+            } finally { f.cleanup(); t.mock.timers.reset(); }
+        }
+    }
+});
+
 test('daily and explicit recovery share one restored session, fan-out and summary', async () => {
     const readStarted = deferred(), releaseRead = deferred(), summaryStarted = deferred(), releaseSummary = deferred();
     let recovering = false, summaries = 0, responseReads = 0;
