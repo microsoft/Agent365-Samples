@@ -12,7 +12,7 @@
     "dependencies": {
         "@azure/functions": "^4.5.0",
         "axios": "^1.18.1",
-        "cross-spawn": "git+https://github.com/moxystudio/node-cross-spawn.git#515dc55a97592a3d96745b8ed47d084baff00f1f",
+        "cross-spawn": "^7.1.2",
         "follow-redirects": "git+https://github.com/follow-redirects/follow-redirects.git#7130c835c45e71dcce25fcc999febe14c97ef64d"
     },
     "devDependencies": {

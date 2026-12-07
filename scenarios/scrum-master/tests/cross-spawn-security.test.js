@@ -27,13 +27,17 @@ test('Windows batch forwarding preserves quotes, metacharacters and environment 
         const command = path.join(directory, 'forward.cmd');
         writeFileSync(command, `@"${process.execPath}" "%~dp0args.js" %*\r\n`);
         const args = ['ordinary space', '" & echo unexpected & "', '%SPAWN_TEST%', '!SPAWN_TEST!', 'a^&b|c<d>e'];
-        const result = spawn.sync(command, args, {
-            encoding: 'utf8', timeout: 5000,
-            env: { ...process.env, SPAWN_TEST: 'must-not-expand', 'SPAWN_TEST^': 'must-not-expand-either' },
-        });
-        assert.ifError(result.error);
-        assert.equal(result.status, 0, result.stderr);
-        assert.deepEqual(JSON.parse(result.stdout), args);
+        for (const name of [command, `"${command}"`]) {
+            const result = spawn.sync(name, args, {
+                encoding: 'utf8', timeout: 5000,
+                env: { ...process.env, SPAWN_TEST: 'must-not-expand', 'SPAWN_TEST^': 'must-not-expand-either' },
+            });
+            assert.ifError(result.error);
+            assert.equal(result.status, 0, result.stderr);
+            assert.deepEqual(JSON.parse(result.stdout), args);
+        }
+        const combined = spawn.sync(`${command} unexpected`, [], { encoding: 'utf8', timeout: 5000 });
+        assert.equal(combined.error?.code, 'ENOENT', 'Command and arguments must not be interpreted as a shell expression');
         assert.throws(() => spawn.sync(command, ['first\nsecond']), TypeError);
     } finally { rmSync(directory, { recursive: true, force: true }); }
 });
