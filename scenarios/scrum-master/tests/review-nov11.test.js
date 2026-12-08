@@ -60,7 +60,7 @@ test('a no-op reconciliation refreshes the actual status rendered in the summary
             itemsByAssignee: new Map([['dev', [issue]]]),
         };
         const outcome = await runReconciliation(session);
-        assert.deepEqual(outcome, { autoApplied: [], needsConfirm: [], errors: [] });
+        assert.deepEqual(outcome, { autoApplied: [], needsConfirm: [], manualFollowUps: [], errors: [] });
         assert.equal(issue.status, 'Done');
         const { buildStandupSummaryCard } = require('../src/cards/standup-summary.card');
         const card = buildStandupSummaryCard(summaryParams([{ ...summaryItem(), statusFrom: issue.status }])).content;
@@ -111,7 +111,7 @@ test('ordinary prose and blocked responses refresh the rendered current status w
                 itemsByAssignee: new Map([['dev', [issue]]]),
             });
 
-            assert.deepEqual(outcome, { autoApplied: [], needsConfirm: [], errors: [] });
+            assert.deepEqual(outcome, { autoApplied: [], needsConfirm: [], manualFollowUps: [], errors: [] });
             const { buildStandupSummaryCard } = require('../src/cards/standup-summary.card');
             const card = buildStandupSummaryCard(summaryParams([{ ...summaryItem(), statusFrom: issue.status }])).content;
             assert.equal(card.body.find(part => part.type === 'Table').rows[1].cells[3].items[0].text, 'Done');
@@ -133,7 +133,7 @@ test('a summary status-refresh failure is reported without permitting writes', a
             itemsByAssignee: new Map([['dev', [{ key: 'TEAM-1', status: 'In Review' }]]]),
         });
         assert.deepEqual(outcome, {
-            autoApplied: [], needsConfirm: [],
+            autoApplied: [], needsConfirm: [], manualFollowUps: [],
             errors: [{ issueKey: 'TEAM-1', message: 'Jira unavailable' }],
         });
     });

@@ -151,6 +151,22 @@ test('reconciliation authorizes the SM and consumes a server-side proposal once'
     assert.ok(approved.messages.some(message => /unavailable/.test(message)));
 });
 
+test('mock Jira stores comment bodies without logging user-authored text', async () => {
+    const { mockJira } = require('../src/mock/jira-mock.ts');
+    const jira = mockJira();
+    const body = 'Standup update — Monday — Priya Sharma\nWaiting on Contoso to send the prod DB credentials';
+    const logs = [];
+    const original = console.log;
+    console.log = (...args) => { logs.push(args.join(' ')); };
+    try { await jira.addComment('SCRUM-12', body); }
+    finally { console.log = original; }
+    const logged = logs.join('\n');
+    assert.match(logged, /SCRUM-12/);
+    assert.match(logged, new RegExp(`${body.length} chars`));
+    assert.doesNotMatch(logged, /Contoso|credentials|Priya/);
+    assert.equal((await jira.getComments('SCRUM-12', 1))[0].body, body);
+});
+
 test('reconciliation never moves negative prose and uses fresh Jira state instead of the standup snapshot', async () => {
     let status = 'In Review', reads = 0, transitions = 0;
     const jira = {
@@ -169,7 +185,7 @@ test('reconciliation never moves negative prose and uses fresh Jira state instea
     });
     for (const text of ['Unable to get this done', 'Almost done', 'Can this be closed?', 'Finished except for testing']) {
         const outcome = await run(text);
-        assert.deepEqual(outcome, { autoApplied: [], needsConfirm: [], errors: [] });
+        assert.deepEqual(outcome, { autoApplied: [], needsConfirm: [], manualFollowUps: [], errors: [] });
     }
     assert.equal(reads, 4);
     assert.equal(transitions, 0);

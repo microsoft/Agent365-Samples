@@ -750,7 +750,7 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
     // Fix 1: run Reconcile BEFORE building the summary card so `statusFrom → statusTo`
     // in the card reflects what Jira actually looks like right now. We also patch
     // session.itemsByAssignee in place so any downstream reader sees the fresh state.
-    let reconcileOutcome: { autoApplied: Array<{ issueKey: string; from: string; to: string }>; needsConfirm: Array<{ issueKey: string; statusFrom: string; statusTo: string }>; errors: Array<{ issueKey: string; message: string }>; approvalDelivered: boolean } = { autoApplied: [], needsConfirm: [], errors: [], approvalDelivered: false };
+    let reconcileOutcome: { autoApplied: Array<{ issueKey: string; from: string; to: string }>; needsConfirm: Array<{ issueKey: string; statusFrom: string; statusTo: string }>; manualFollowUps?: Array<{ issueKey: string; statusFrom: string; statusTo: string }>; errors: Array<{ issueKey: string; message: string }>; approvalDelivered: boolean } = { autoApplied: [], needsConfirm: [], manualFollowUps: [], errors: [], approvalDelivered: false };
     try {
         const { reconcileAfterStandup } = await import('./reconcile');
         reconcileOutcome = await reconcileAfterStandup(session);
@@ -830,6 +830,7 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
     }
 
     // Fix 2: a small text follow-up so the auto-reconcile is visible to demo viewers.
+    const manualFollowUps = reconcileOutcome.manualFollowUps ?? [];
     const boardMsg = [
         reconcileOutcome.autoApplied.length > 0
             ? `🧾 **Board updated** — ${reconcileOutcome.autoApplied.map(a => `**${a.issueKey}** ${a.from} → ${a.to}`).join(', ')}.`
@@ -838,6 +839,9 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
             ? reconcileOutcome.approvalDelivered
                 ? `I DM'd you separately for ${reconcileOutcome.needsConfirm.length} change(s) that need your call.`
                 : `Pending approval: ${reconcileOutcome.needsConfirm.length} change(s) need review, but the approval card could not be delivered. Review these changes manually in Jira.`
+            : null,
+        manualFollowUps.length > 0
+            ? `Manual Jira update needed (no matching workflow transition): ${manualFollowUps.map(m => `**${m.issueKey}** ${m.statusFrom} → ${m.statusTo}`).join(', ')}.`
             : null,
     ].filter(Boolean).join(' ') || null;
 

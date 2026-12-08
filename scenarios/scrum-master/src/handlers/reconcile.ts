@@ -13,8 +13,11 @@
  *    explicit completion assertion") and cheap — no extra LLM tokens per issue.
  *  - Only *safe forward transitions* on the whitelist
  *    `To Do → In Progress → In Review → Done` are auto-applied.
- *  - Backwards moves, skips, or unknown targets are batched into an Adaptive
- *    Card and DM'd to the Scrum Master for one-click approval.
+ *  - Backwards moves or skipped steps that Jira offers a transition for are
+ *    batched into an Adaptive Card and DM'd to the Scrum Master for approval.
+ *  - Targets the Jira workflow has no transition for (e.g. "In Review" on a
+ *    To Do / In Progress / Done board) are reported as manual follow-ups only;
+ *    they are never offered for approval because they could not be applied.
  */
 
 import { DateTime } from 'luxon';
@@ -27,6 +30,7 @@ import { listTeamMembers, TeamMember } from '../services/team-roster';
 import { sendProactive } from '../services/proactive';
 import {
     buildTransitionConfirmCard,
+    ManualFollowUp,
     ProposedTransition,
 } from '../cards/transition-confirm.card';
 import { StandupSession } from '../services/session-store';
@@ -130,12 +134,13 @@ function findTransition(transitions: JiraTransition[], toLabel: string): JiraTra
 interface ReconcileOutcome {
     autoApplied: Array<{ issueKey: string; from: string; to: string }>;
     needsConfirm: ProposedTransition[];
+    manualFollowUps: ManualFollowUp[];
     errors: Array<{ issueKey: string; message: string }>;
 }
 
 export async function runReconciliation(session: StandupSession): Promise<ReconcileOutcome> {
     const jira = getJiraClient();
-    const outcome: ReconcileOutcome = { autoApplied: [], needsConfirm: [], errors: [] };
+    const outcome: ReconcileOutcome = { autoApplied: [], needsConfirm: [], manualFollowUps: [], errors: [] };
 
     for (const [aadId, response] of session.responses.entries()) {
         void aadId;
@@ -153,11 +158,10 @@ export async function runReconciliation(session: StandupSession): Promise<Reconc
                 const transitions = await jira.getTransitions(issue.key);
                 const trans = findTransition(transitions, target);
                 if (!trans) {
-                    outcome.needsConfirm.push({
+                    outcome.manualFollowUps.push({
                         issueKey: issue.key, url: issue.url, summary: issue.summary,
                         statusFrom: current.status, statusTo: target,
-                        transitionId: 'unknown',
-                        reason: `Jira does not offer a "${target}" transition from "${current.status}"`,
+                        reason: `Jira does not offer a "${target}" transition from "${current.status}"; update it manually`,
                     });
                     continue;
                 }
@@ -199,8 +203,10 @@ function pickReason(from: string, to: string): string {
 export async function reconcileAfterStandup(session: StandupSession): Promise<ReconcileOutcome & { approvalDelivered: boolean }> {
     const outcome = { ...await runReconciliation(session), approvalDelivered: false };
 
-    console.log(`[reconcile] ${session.standupId}: auto-applied=${outcome.autoApplied.length}, needs-confirm=${outcome.needsConfirm.length}, errors=${outcome.errors.length}`);
+    console.log(`[reconcile] ${session.standupId}: auto-applied=${outcome.autoApplied.length}, needs-confirm=${outcome.needsConfirm.length}, manual=${outcome.manualFollowUps.length}, errors=${outcome.errors.length}`);
 
+    // Manual-only follow-ups are reported in the standup summary; an approval
+    // card is sent only when there is something the SM can actually apply.
     if (outcome.needsConfirm.length === 0) return outcome;
 
     let proposal: PendingProposal | undefined;
@@ -225,6 +231,7 @@ export async function reconcileAfterStandup(session: StandupSession): Promise<Re
             sprintName: session.sprintName,
             autoAppliedCount: outcome.autoApplied.length,
             transitions: outcome.needsConfirm,
+            manualFollowUps: outcome.manualFollowUps,
         });
 
         for (const [id, proposal] of pendingProposals) {

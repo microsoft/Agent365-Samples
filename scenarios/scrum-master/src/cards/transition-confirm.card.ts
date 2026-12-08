@@ -4,7 +4,9 @@
 /**
  * Adaptive Card factory for the "confirm risky transitions" DM to the SM
  * (MVP 2 — Reconcile). Only shown when the reconciler couldn't safely
- * auto-apply a transition (backwards move, skip step, ambiguous mapping).
+ * auto-apply an available Jira transition (backwards move, skip step).
+ * Changes with no matching Jira transition are listed as information only;
+ * they can never be applied, so they get no approval toggle.
  */
 
 import { Attachment } from './standup-request.card';
@@ -19,12 +21,16 @@ export interface ProposedTransition {
     reason: string;               // human-readable rationale
 }
 
+/** A reported status change the Jira workflow offers no transition for. */
+export type ManualFollowUp = Omit<ProposedTransition, 'transitionId'>;
+
 export interface TransitionConfirmCardParams {
     standupId: string;
     proposalId: string;
     sprintName: string;
     autoAppliedCount: number;
     transitions: ProposedTransition[];
+    manualFollowUps?: ManualFollowUp[];
 }
 
 export function buildTransitionConfirmCard(p: TransitionConfirmCardParams): Attachment {
@@ -50,6 +56,18 @@ export function buildTransitionConfirmCard(p: TransitionConfirmCardParams): Atta
         ],
     }));
 
+    const manual = p.manualFollowUps ?? [];
+    const manualSection = manual.length === 0 ? [] : [
+        {
+            type: 'TextBlock', wrap: true, weight: 'Bolder', spacing: 'Large', separator: true,
+            text: 'Update manually in Jira (no matching workflow transition)',
+        },
+        ...manual.map(m => ({
+            type: 'TextBlock', wrap: true,
+            text: `[${m.issueKey}](${m.url}) — ${m.summary}: **${m.statusFrom} → ${m.statusTo}** (${m.reason})`,
+        })),
+    ];
+
     return {
         contentType: 'application/vnd.microsoft.card.adaptive',
         content: {
@@ -66,6 +84,7 @@ export function buildTransitionConfirmCard(p: TransitionConfirmCardParams): Atta
                     text: `I applied ${p.autoAppliedCount} straightforward status change${p.autoAppliedCount === 1 ? '' : 's'}. The ones below need your call.`
                 },
                 ...rows,
+                ...manualSection,
             ],
             actions: [
                 {

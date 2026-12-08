@@ -289,8 +289,13 @@ automation over an incorrect completion transition.
 
 A blocker toggle on any item forces `unchanged`. Any classifier output that
 maps to a **safe forward step** on `To Do → In Progress → In Review → Done`
-auto-applies. Inferred backwards/skipped steps or unavailable Jira transitions
+auto-applies. Inferred backwards/skipped steps that Jira offers a transition for
 become a confirm card DM to the SM, who approves per-row and clicks **Apply approved**.
+Targets the workflow has no transition for (for example `In Review` on Jira's
+default To Do / In Progress / Done board after "PR is up") are never queued for
+approval because they could not be applied. They are listed as manual Jira
+follow-ups in the standup board message, and as information-only rows (no
+approval toggle) when an approval card is sent for other changes.
 The safe-step decision uses a fresh Jira issue read rather than the status
 cached when the standup started; a changed board cannot silently turn a
 previously safe step into a skip.

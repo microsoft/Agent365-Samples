@@ -125,7 +125,8 @@ class MockJiraClient implements JiraClient {
 
     async addComment(issueKey: string, body: string): Promise<void> {
         (COMMENTS[issueKey] ||= []).push(body);
-        console.log(`[MockJira] comment on ${issueKey}: ${body}`);
+        // Comment bodies carry user-authored standup text; never log them.
+        console.log(`[MockJira] comment on ${issueKey} (${body.length} chars)`);
     }
 
     async getComments(issueKey: string, limit = 5): Promise<import('../services/jira').JiraComment[]> {

@@ -97,6 +97,94 @@ test('standup preserves applied transitions and reports approval delivery accura
     }
 });
 
+test('default To Do/In Progress/Done workflow reports "PR is up" as a manual follow-up, not an approval', async () => {
+    const cards = [], messages = [], writes = [];
+    let approvalSends = 0;
+    const session = {
+        standupId: 'default-workflow-pr-up', sprintName: 'Sprint',
+        startedUtc: '2026-11-16T09:00:00Z', state: 'open',
+        itemsByAssignee: new Map([['dev', [{ key: 'TEAM-1', summary: 'Review work', status: 'In Progress', url: '' }]]]),
+        responses: new Map([['dev', { userAadId: 'dev', items: [{ issueKey: 'TEAM-1', update: 'PR is up', hasBlocker: false }] }]]),
+        expectedResponders: new Set(['dev']), sentTo: new Set(['dev']), unreachable: new Set(),
+    };
+    await withModule('../src/handlers/reconcile.ts', {
+        '../services/jira': { getJiraClient: () => ({
+            getIssue: async () => ({ status: 'In Progress' }),
+            getTransitions: async () => [{ id: 'done', toStatus: 'Done' }, { id: 'todo', toStatus: 'To Do' }],
+            transitionIssue: async key => { writes.push(key); },
+        }) },
+        '../services/team-roster': { listTeamMembers: async () => [{ Role: 'SM', AadObjectId: 'sm', conversationReference: {} }] },
+        '../services/proactive': { sendProactive: async () => { approvalSends++; return { ok: true }; } },
+    }, async reconcile => {
+        await withModule('../src/handlers/standup.ts', {
+            './reconcile': reconcile,
+            './chase': { chaseAfterStandup: async () => {} },
+            '../config': { getScheduleConfig: () => ({ timezone: 'UTC' }), getJiraMode: () => 'live' },
+            '../services/team-roster': { listTeamMembers: async () => [{ AadObjectId: 'dev', Title: 'Developer' }] },
+            '../services/sharepoint': {
+                findByField: async () => [{ fields: { ConversationRef: '{}' } }],
+                findByTitle: async () => ({ id: 'session' }), updateItem: async () => {},
+            },
+            '../services/proactive': { sendProactive: async (reference, logic) => {
+                await logic({ activity: { getConversationReference: () => reference }, sendActivity: async message => {
+                    if (message.attachments) cards.push(message.attachments[0].content);
+                    else messages.push(message);
+                } });
+                return { ok: true };
+            } },
+        }, async standup => {
+            await standup.summarizeStandup(session);
+        });
+    });
+    assert.deepEqual(writes, []);
+    assert.equal(approvalSends, 0, 'No approval card is sent for a change that can never be applied');
+    const followup = messages.find(message => /Manual Jira update needed/.test(message));
+    assert.match(followup, /\*\*TEAM-1\*\* In Progress → In Review/);
+    assert.doesNotMatch(followup, /Pending approval|DM'd you/);
+});
+
+test('approval card lists unavailable transitions without toggles and rejects forged approvals for them', async () => {
+    const messages = [], writes = [];
+    await withModule('../src/handlers/reconcile.ts', {
+        '../services/jira': { getJiraClient: () => ({
+            getIssue: async key => ({ status: key === 'TEAM-1' ? 'In Progress' : 'To Do' }),
+            getTransitions: async key => key === 'TEAM-1'
+                ? [{ id: 'done', toStatus: 'Done' }]
+                : [{ id: 'start', toStatus: 'In Progress' }, { id: 'done', toStatus: 'Done' }],
+            transitionIssue: async key => { writes.push(key); },
+        }) },
+        '../services/team-roster': { listTeamMembers: async () => [{ Role: 'SM', AadObjectId: 'sm', conversationReference: {} }] },
+        '../services/proactive': { sendProactive: async (_reference, logic) => {
+            await logic({ sendActivity: async message => { messages.push(message); } });
+            return { ok: true };
+        } },
+    }, async reconcile => {
+        const outcome = await reconcile.reconcileAfterStandup({
+            standupId: 'mixed-manual', sprintName: 'Sprint',
+            itemsByAssignee: new Map([['dev', [
+                { key: 'TEAM-1', status: 'In Progress', summary: 'Review', url: '' },
+                { key: 'TEAM-2', status: 'To Do', summary: 'Finish', url: '' },
+            ]]]),
+            responses: new Map([['dev', { userAadId: 'dev', items: [
+                { issueKey: 'TEAM-1', update: 'PR is up', hasBlocker: false },
+                { issueKey: 'TEAM-2', update: 'Done', hasBlocker: false },
+            ] }]]),
+        });
+        assert.deepEqual(outcome.needsConfirm.map(t => t.issueKey), ['TEAM-2']);
+        assert.deepEqual(outcome.manualFollowUps.map(t => t.issueKey), ['TEAM-1']);
+        assert.ok(outcome.needsConfirm.every(t => t.transitionId !== 'unknown'));
+        const card = messages[0].attachments[0].content;
+        const toggles = JSON.stringify(card.body).match(/"id":"approve_[^"]+"/g);
+        assert.deepEqual(toggles, ['"id":"approve_TEAM-2"']);
+        assert.ok(card.body.some(part => part.type === 'TextBlock' && /TEAM-1.*In Progress → In Review/.test(part.text)));
+        const forged = context('sm', { ...card.actions[0].data, 'approve_TEAM-1': 'true' });
+        await reconcile.handleReconcileSubmit(forged);
+        assert.match(forged.messages[0], /unknown issue/);
+        await drain();
+        assert.deepEqual(writes, []);
+    });
+});
+
 test('saved approvals require the displayed source status and skip already-achieved targets', async () => {
     for (const status of ['To Do', 'Done', 'In Review']) {
         let currentStatus = 'To Do', writes = 0, transitionLookups = 0;
