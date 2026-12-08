@@ -19,6 +19,7 @@
     "@microsoft/opentelemetry": "1.6.0",
     "@opentelemetry/resources": "^2.10.0",
     "dotenv": "^17.2.3",
+    "express": "^5.1.0",
     "uuid": "^13.0.0"
   },
   "devDependencies": {

@@ -70,14 +70,12 @@ def test_openai_turn_runs_the_returned_agent_and_closes_its_servers(
 
 
 def test_google_email_reply_contains_an_entity_not_a_nested_activity(monkeypatch):
+    monkeypatch.setenv("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID", "00000000-0000-0000-0000-000000000001")
     sample = load_sample(monkeypatch, "google-adk/sample-agent/hosting.py")
-    instance = SimpleNamespace(
-        agent=SimpleNamespace(invoke_agent_with_scope=AsyncMock(return_value="Reply")),
-        auth=None, auth_handler_name=None,
-    )
+    instance = sample.MyAgent(SimpleNamespace(invoke_agent_with_scope=AsyncMock(return_value="Reply")))
     context = SimpleNamespace(send_activity=AsyncMock())
     email = SimpleNamespace(email=SimpleNamespace(html_body="Hello"))
-    asyncio.run(sample.MyAgent.email_notification_handler(instance, context, email))
+    asyncio.run(instance.email_notification_handler(context, email))
     reply = context.send_activity.await_args.args[0]
     assert reply.text == "Reply"
     assert len(reply.entities) == 1 and isinstance(reply.entities[0], EmailResponse)

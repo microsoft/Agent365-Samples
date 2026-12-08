@@ -126,7 +126,7 @@ const tokenResult = await authorization.exchangeToken(turnContext, authHandlerNa
 
 ## Configuration
 
-Copy `.env.example` to `.env` and configure:
+Copy `.env.template` to `.env` and configure:
 
 ```env
 # Option 1: Direct Connect URL (recommended)
@@ -189,7 +189,7 @@ hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
 
 2. **Configure environment**
    ```bash
-   cp .env.example .env
+   cp .env.template .env
    # Edit .env with your Copilot Studio and Agent 365 settings
    ```
 

@@ -7,7 +7,7 @@ authors = [
 ]
 dependencies = [
     # Agent Framework's OpenAI client also supports Azure OpenAI endpoints.
-    "agent-framework-openai>=1.18.2,<2",
+    "agent-framework-openai>=1.17.0,<2",
 
     # Microsoft Agents SDK - Official packages for hosting and integration
     "microsoft-agents-hosting-aiohttp",
@@ -45,8 +45,6 @@ dependencies = [
 requires-python = ">=3.11"
 
 [tool.uv]
-# The upstream Agent Framework bundle currently requires prerelease connectors.
-prerelease = "allow"
 dev-dependencies = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24.0",

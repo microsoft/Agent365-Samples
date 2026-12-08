@@ -45,7 +45,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 > - Azure CLI signed in with `az login`
 
 > - Microsoft Agent 365 SDK
-> - Agent Framework (agent-framework-azure-ai)
+> - Agent Framework's `agent-framework-openai` connector (installed with the sample for both OpenAI and Azure OpenAI).
 > - A365 CLI: Required for agent deployment and management.
 
 ## Python Environment Configuration

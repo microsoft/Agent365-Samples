@@ -78,7 +78,6 @@ class MyAgent(AgentApplication):
                     connection_manager= connection_manager
                 ),
             ),
-            connection_manager= connection_manager,
             authorization= Authorization(
                 storage,
                 connection_manager,
