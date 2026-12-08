@@ -273,6 +273,7 @@ Every scenario-specific env var — see [`.env.template`](.env.template) for the
 | `NIGHTLY_CRON` | `0 0 19 * * *` | Local scheduler | UTC cron — default = 00:30 IST daily |
 | `STANDUP_CUTOFF_HOURS` | `4` | Standup | Positive hours before automatic summary; must convert to a Node timer delay of 1–2,147,483,647 ms. Multi-day cutoffs are supported; invalid explicit values fail startup |
 | `TIMEZONE` | `Asia/Kolkata` | Local dates | Card labels, mid-sprint date gate, meeting-slot search; both cron schedulers evaluate in UTC independently of this setting |
+| `SPRINT_REPORT_LOOKBACK_DAYS` | `7` | Sprint close | Automatic close reports only consider sprints that ended within this many days (1–365), so sprints closed before deployment are not replayed. Keep it longer than the nightly interval; report older sprints with `sprintId=<n>`. Invalid explicit values fail startup |
 | `WARN_TODO_PCT` | `0.40` | Warn | Trip if this fraction of committed points is still `To Do`; finite fraction in `[0,1]`, not a whole-number percentage |
 | `WARN_SPRINT_PROGRESS_PCT` | `0.50` | Warn | Trip only after this fraction of sprint duration has elapsed; finite fraction in `[0,1]` |
 | `LOCAL_CRON` | `true` | Dev | Set `false` in prod once Azure Function timers are wired up |
@@ -347,7 +348,7 @@ not automatic replay.
 Query params:
 - `force=warn` — Warn only
 - `force=report` — Report only, bypasses the "sprint has ended" gate, not the per-sprint delivery guard
-- `sprintId=<n>` — Override the auto-detected active sprint
+- `sprintId=<n>` — Override automatic selection with an explicit sprint, including one that ended before the `SPRINT_REPORT_LOOKBACK_DAYS` window
 - `forceAlert=true` — Make Warn DM the SM regardless of thresholds (demo aid)
 
 ### `POST /api/internal/sprint-summary`
@@ -470,9 +471,11 @@ Do not delete or reset a claim merely because a timer/card action was retried.
   `ResponseKey` before enabling uniqueness. Existing duplicates or mismatched
   identities stop migration before any response rows change; inspect and reconcile
   those records manually, then rerun. Do not delete accepted rows merely to retry.
-  Automatic selection skips already delivered/claimed ended sprints and selects
-  the newest remaining unreported (or explicitly failed) ended sprint, including
-  closed sprints, so an already reported newer sprint cannot starve the backlog.
+  Automatic selection only considers active and closed sprints that ended within
+  `SPRINT_REPORT_LOOKBACK_DAYS` (default 7), so a board's pre-deployment history
+  is never replayed. Within that window it skips already delivered/claimed sprints
+  and selects the newest remaining unreported (or explicitly failed) one, so an
+  already reported newer sprint cannot starve a recently missed one.
 - **Meeting booking:** `SMA_Blockers.State` is conditionally claimed from `open`
   to `booking`, then set to `booked` after a confirmed booking. An uncertain
   Calendar result, including malformed verification output, retains `booking`;

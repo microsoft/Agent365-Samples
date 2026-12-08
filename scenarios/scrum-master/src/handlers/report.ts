@@ -276,15 +276,22 @@ function buildActionItems(
 export async function runSprintCloseReport(opts?: { force?: boolean; sprintId?: number }):
     Promise<{ uploaded: boolean; url?: string; note?: string; error?: string; counts?: { stories: number; tasksDone: number; deployments: number; bugs: number } }> {
     const jira = getJiraClient();
-    const tz = getScheduleConfig().timezone;
+    const schedule = getScheduleConfig();
+    const tz = schedule.timezone;
 
     // Closed sprints disappear from the active endpoint as soon as the SM completes them.
     let sprint: JiraSprint | null = null;
     if (opts?.sprintId) sprint = await jira.getSprint(opts.sprintId);
     else if (jira.getSprints) {
         const [active, closed] = await Promise.all([jira.getSprints('active'), jira.getSprints('closed')]);
-        const ended = [...active, ...closed].filter(s => s.endDate && Date.parse(s.endDate) < Date.now())
-            .sort((a, b) => Date.parse(b.endDate!) - Date.parse(a.endDate!));
+        // Only recently ended sprints are automatic candidates, so a board's
+        // pre-deployment history is never replayed and per-run lookups stay bounded.
+        const nowMs = Date.now();
+        const oldestEndMs = nowMs - schedule.closeReportLookbackDays * 86_400_000;
+        const ended = [...active, ...closed].filter(s => {
+            const endMs = s.endDate ? Date.parse(s.endDate) : NaN;
+            return endMs < nowMs && endMs >= oldestEndMs;
+        }).sort((a, b) => Date.parse(b.endDate!) - Date.parse(a.endDate!));
         for (const candidate of ended) {
             const delivery = (await findByField<{ State: string }>(
                 'sprintReportsDelivery', 'DeliveryKey', `sprint-close:${candidate.id}`,

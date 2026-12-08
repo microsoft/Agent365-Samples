@@ -26,6 +26,7 @@ function boot(overrides = {}, schedulerError, hostingAuth = { clientId: 'offline
         JIRA_PROJECT_KEY: undefined,
         JIRA_BOARD_ID: undefined,
         STANDUP_CUTOFF_HOURS: undefined,
+        SPRINT_REPORT_LOOKBACK_DAYS: undefined,
         STANDUP_CRON: undefined,
         NIGHTLY_CRON: undefined,
         TIMEZONE: undefined,

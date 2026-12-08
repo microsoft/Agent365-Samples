@@ -750,7 +750,7 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
     // Fix 1: run Reconcile BEFORE building the summary card so `statusFrom → statusTo`
     // in the card reflects what Jira actually looks like right now. We also patch
     // session.itemsByAssignee in place so any downstream reader sees the fresh state.
-    let reconcileOutcome: { autoApplied: Array<{ issueKey: string; from: string; to: string }>; needsConfirm: Array<{ issueKey: string; statusFrom: string; statusTo: string }>; manualFollowUps?: Array<{ issueKey: string; statusFrom: string; statusTo: string }>; errors: Array<{ issueKey: string; message: string }>; approvalDelivered: boolean } = { autoApplied: [], needsConfirm: [], manualFollowUps: [], errors: [], approvalDelivered: false };
+    let reconcileOutcome: { autoApplied: Array<{ issueKey: string; from: string; to: string }>; needsConfirm: Array<{ issueKey: string; statusFrom: string; statusTo: string }>; manualFollowUps?: Array<{ issueKey: string; url: string; statusFrom: string; statusTo: string }>; errors: Array<{ issueKey: string; message: string }>; approvalDelivered: boolean } = { autoApplied: [], needsConfirm: [], manualFollowUps: [], errors: [], approvalDelivered: false };
     try {
         const { reconcileAfterStandup } = await import('./reconcile');
         reconcileOutcome = await reconcileAfterStandup(session);
@@ -811,6 +811,9 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
 
     const schedule = getScheduleConfig();
     const dateLocal = DateTime.fromISO(session.startedUtc).setZone(schedule.timezone).toFormat('cccc, d LLLL');
+    const manualFollowUps = (reconcileOutcome.manualFollowUps ?? []).map(m => ({
+        issueKey: m.issueKey, url: m.url ?? '', statusFrom: m.statusFrom, statusTo: m.statusTo,
+    }));
     let delivery = summaryDeliveries.get(session);
     if (!delivery) {
         delivery = {
@@ -823,6 +826,7 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
                 missed,
                 blockers,
                 scrumMaster: smMember ? { aadId: smMember.AadObjectId, displayName: smMember.Title } : null,
+                manualFollowUps,
             }),
             destinations: new Map(),
         };
@@ -830,7 +834,7 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
     }
 
     // Fix 2: a small text follow-up so the auto-reconcile is visible to demo viewers.
-    const manualFollowUps = reconcileOutcome.manualFollowUps ?? [];
+    // Manual Jira follow-ups are on the summary card itself, not in this best-effort message.
     const boardMsg = [
         reconcileOutcome.autoApplied.length > 0
             ? `🧾 **Board updated** — ${reconcileOutcome.autoApplied.map(a => `**${a.issueKey}** ${a.from} → ${a.to}`).join(', ')}.`
@@ -839,9 +843,6 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
             ? reconcileOutcome.approvalDelivered
                 ? `I DM'd you separately for ${reconcileOutcome.needsConfirm.length} change(s) that need your call.`
                 : `Pending approval: ${reconcileOutcome.needsConfirm.length} change(s) need review, but the approval card could not be delivered. Review these changes manually in Jira.`
-            : null,
-        manualFollowUps.length > 0
-            ? `Manual Jira update needed (no matching workflow transition): ${manualFollowUps.map(m => `**${m.issueKey}** ${m.statusFrom} → ${m.statusTo}`).join(', ')}.`
             : null,
     ].filter(Boolean).join(' ') || null;
 
@@ -933,7 +934,14 @@ async function finalizeStandup(session: StandupSession, members: TeamMember[]): 
         const result = await deliverStandup(session.standupId, deliveredReference, async ctx => {
             await ctx.sendActivity(boardMsg);
         });
-        if (!result.ok) console.warn('[standup] Board-update follow-up failed; the summary itself was delivered:', result.error);
+        if (!result.ok) {
+            const affected = (label: string, keys: string[]) => keys.length ? `${label}=[${keys.join(', ')}]` : null;
+            const issues = [
+                affected('autoApplied', reconcileOutcome.autoApplied.map(a => a.issueKey)),
+                affected('needsConfirm', reconcileOutcome.needsConfirm.map(t => t.issueKey)),
+            ].filter(Boolean).join(' ');
+            console.warn(`[standup] Board-update follow-up failed for ${session.standupId} (${issues}); the summary itself was delivered:`, result.error);
+        }
     }
 
     // Mark session summarized.

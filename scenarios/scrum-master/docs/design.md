@@ -294,8 +294,9 @@ become a confirm card DM to the SM, who approves per-row and clicks **Apply appr
 Targets the workflow has no transition for (for example `In Review` on Jira's
 default To Do / In Progress / Done board after "PR is up") are never queued for
 approval because they could not be applied. They are listed as manual Jira
-follow-ups in the standup board message, and as information-only rows (no
-approval toggle) when an approval card is sent for other changes.
+follow-ups on the standup summary card itself (so they are delivered and retried
+with the summary, not in the best-effort board message), and as information-only
+rows (no approval toggle) when an approval card is sent for other changes.
 The safe-step decision uses a fresh Jira issue read rather than the status
 cached when the standup started; a changed board cannot silently turn a
 previously safe step into a skip.
@@ -509,9 +510,13 @@ accessibility compliance, successful deployment, test coverage or production
 impact.
 Blocker metrics and retrospective suggestions use only rows whose `StandupId`
 belongs to the selected sprint, not the site's accumulated blocker history.
-Automatic selection checks ended active and closed sprints newest-first,
-skipping existing `sent`/`claimed` records before choosing an unreported or
-explicitly failed candidate. The selected candidate must still acquire the
+Automatic selection checks ended active and closed sprints newest-first, limited
+to sprints whose end date falls within `SPRINT_REPORT_LOOKBACK_DAYS` (default 7).
+Sprints closed before deployment are therefore never replayed, and per-run
+delivery lookups stay bounded as the board ages. Within the window it skips
+existing `sent`/`claimed` records before choosing an unreported or explicitly
+failed candidate; older sprints, including failures that aged out of the window,
+are reported only on request with an explicit `sprintId`. The selected candidate must still acquire the
 durable delivery claim before sending. Both report handlers return failed send
 details in `error`/`note`, log them and retain `uploaded: false` if fallback fails.
 For both report kinds, fallback and automatic retry are allowed only before sending

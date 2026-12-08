@@ -115,6 +115,8 @@ export interface ScheduleConfig {
     cutoffHours: number;
     timezone: string;
     localCron: boolean;
+    /** Automatic close reports only consider sprints that ended within this many days. */
+    closeReportLookbackDays: number;
 }
 
 export function getScheduleConfig(): ScheduleConfig {
@@ -125,6 +127,7 @@ export function getScheduleConfig(): ScheduleConfig {
         cutoffHours: boundedNumeric('STANDUP_CUTOFF_HOURS', 4, 1 / 3600_000, 2_147_483_647 / 3600_000),
         timezone: optional('TIMEZONE', 'Asia/Kolkata'),
         localCron: optional('LOCAL_CRON', 'true').toLowerCase() === 'true',
+        closeReportLookbackDays: boundedNumeric('SPRINT_REPORT_LOOKBACK_DAYS', 7, 1, 365),
     };
 }
 

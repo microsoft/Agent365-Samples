@@ -97,50 +97,75 @@ test('standup preserves applied transitions and reports approval delivery accura
     }
 });
 
-test('default To Do/In Progress/Done workflow reports "PR is up" as a manual follow-up, not an approval', async () => {
-    const cards = [], messages = [], writes = [];
-    let approvalSends = 0;
-    const session = {
-        standupId: 'default-workflow-pr-up', sprintName: 'Sprint',
-        startedUtc: '2026-11-16T09:00:00Z', state: 'open',
-        itemsByAssignee: new Map([['dev', [{ key: 'TEAM-1', summary: 'Review work', status: 'In Progress', url: '' }]]]),
-        responses: new Map([['dev', { userAadId: 'dev', items: [{ issueKey: 'TEAM-1', update: 'PR is up', hasBlocker: false }] }]]),
-        expectedResponders: new Set(['dev']), sentTo: new Set(['dev']), unreachable: new Set(),
-    };
-    await withModule('../src/handlers/reconcile.ts', {
-        '../services/jira': { getJiraClient: () => ({
-            getIssue: async () => ({ status: 'In Progress' }),
-            getTransitions: async () => [{ id: 'done', toStatus: 'Done' }, { id: 'todo', toStatus: 'To Do' }],
-            transitionIssue: async key => { writes.push(key); },
-        }) },
-        '../services/team-roster': { listTeamMembers: async () => [{ Role: 'SM', AadObjectId: 'sm', conversationReference: {} }] },
-        '../services/proactive': { sendProactive: async () => { approvalSends++; return { ok: true }; } },
-    }, async reconcile => {
-        await withModule('../src/handlers/standup.ts', {
-            './reconcile': reconcile,
-            './chase': { chaseAfterStandup: async () => {} },
-            '../config': { getScheduleConfig: () => ({ timezone: 'UTC' }), getJiraMode: () => 'live' },
-            '../services/team-roster': { listTeamMembers: async () => [{ AadObjectId: 'dev', Title: 'Developer' }] },
-            '../services/sharepoint': {
-                findByField: async () => [{ fields: { ConversationRef: '{}' } }],
-                findByTitle: async () => ({ id: 'session' }), updateItem: async () => {},
-            },
-            '../services/proactive': { sendProactive: async (reference, logic) => {
-                await logic({ activity: { getConversationReference: () => reference }, sendActivity: async message => {
-                    if (message.attachments) cards.push(message.attachments[0].content);
-                    else messages.push(message);
-                } });
-                return { ok: true };
-            } },
-        }, async standup => {
-            await standup.summarizeStandup(session);
+test('default To Do/In Progress/Done workflow reports "PR is up" on the summary card, not as an approval', async () => {
+    for (const boardMessage of ['none', 'failed']) {
+        const cards = [], messages = [], writes = [], warnings = [];
+        let approvalSends = 0;
+        const issues = [{ key: 'TEAM-1', summary: 'Review work', status: 'In Progress', url: 'https://jira.invalid/TEAM-1' }];
+        const items = [{ issueKey: 'TEAM-1', update: 'PR is up', hasBlocker: false }];
+        if (boardMessage === 'failed') {
+            // A safe auto-applied change produces a board message, whose delivery then fails.
+            issues.push({ key: 'TEAM-2', summary: 'Start work', status: 'To Do', url: '' });
+            items.push({ issueKey: 'TEAM-2', update: 'I started the fix', hasBlocker: false });
+        }
+        const status = new Map(issues.map(issue => [issue.key, issue.status]));
+        const session = {
+            standupId: `default-workflow-pr-up-${boardMessage}`, sprintName: 'Sprint',
+            startedUtc: '2026-11-16T09:00:00Z', state: 'open',
+            itemsByAssignee: new Map([['dev', issues]]),
+            responses: new Map([['dev', { userAadId: 'dev', items }]]),
+            expectedResponders: new Set(['dev']), sentTo: new Set(['dev']), unreachable: new Set(),
+        };
+        await withModule('../src/handlers/reconcile.ts', {
+            '../services/jira': { getJiraClient: () => ({
+                getIssue: async key => ({ status: status.get(key) }),
+                getTransitions: async key => status.get(key) === 'To Do'
+                    ? [{ id: 'start', toStatus: 'In Progress' }, { id: 'done', toStatus: 'Done' }]
+                    : [{ id: 'done', toStatus: 'Done' }, { id: 'todo', toStatus: 'To Do' }],
+                transitionIssue: async key => { writes.push(key); },
+            }) },
+            '../services/team-roster': { listTeamMembers: async () => [{ Role: 'SM', AadObjectId: 'sm', conversationReference: {} }] },
+            '../services/proactive': { sendProactive: async () => { approvalSends++; return { ok: true }; } },
+        }, async reconcile => {
+            await withModule('../src/handlers/standup.ts', {
+                './reconcile': reconcile,
+                './chase': { chaseAfterStandup: async () => {} },
+                '../config': { getScheduleConfig: () => ({ timezone: 'UTC' }), getJiraMode: () => 'live' },
+                '../services/team-roster': { listTeamMembers: async () => [{ AadObjectId: 'dev', Title: 'Developer' }] },
+                '../services/sharepoint': {
+                    findByField: async () => [{ fields: { ConversationRef: '{}' } }],
+                    findByTitle: async () => ({ id: 'session' }), updateItem: async () => {},
+                },
+                '../services/proactive': { sendProactive: async (reference, logic) => {
+                    let text = false;
+                    await logic({ activity: { getConversationReference: () => reference }, sendActivity: async message => {
+                        if (message.attachments) cards.push(message.attachments[0].content);
+                        else { text = true; messages.push(message); }
+                    } });
+                    return text && boardMessage === 'failed' ? { ok: false, error: 'Connector 503' } : { ok: true };
+                } },
+            }, async standup => {
+                const originalWarn = console.warn;
+                console.warn = (...args) => { warnings.push(args.join(' ')); };
+                try { await standup.summarizeStandup(session); }
+                finally { console.warn = originalWarn; }
+            });
         });
-    });
-    assert.deepEqual(writes, []);
-    assert.equal(approvalSends, 0, 'No approval card is sent for a change that can never be applied');
-    const followup = messages.find(message => /Manual Jira update needed/.test(message));
-    assert.match(followup, /\*\*TEAM-1\*\* In Progress → In Review/);
-    assert.doesNotMatch(followup, /Pending approval|DM'd you/);
+        assert.deepEqual(writes, boardMessage === 'failed' ? ['TEAM-2'] : [], boardMessage);
+        assert.equal(approvalSends, 0, 'No approval card is sent for a change that can never be applied');
+        assert.equal(session.state, 'summarized');
+        const manual = cards[0].body.find(part => /Manual Jira update needed/.test(part.text ?? ''));
+        assert.match(manual.text, /\[TEAM-1\]\(https:\/\/jira\.invalid\/TEAM-1\) In Progress → In Review/, boardMessage);
+        assert.ok(messages.every(message => !/Manual Jira update needed|Pending approval|DM'd you/.test(message)), boardMessage);
+        if (boardMessage === 'failed') {
+            const warning = warnings.find(line => line.includes('Board-update follow-up failed'));
+            assert.match(warning, /default-workflow-pr-up-failed/);
+            assert.match(warning, /autoApplied=\[TEAM-2\]/);
+            assert.match(warning, /Connector 503/);
+        } else {
+            assert.equal(messages.length, 0, 'No board message is needed when only manual follow-ups exist');
+        }
+    }
 });
 
 test('approval card lists unavailable transitions without toggles and rejects forged approvals for them', async () => {

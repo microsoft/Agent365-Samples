@@ -17,7 +17,8 @@ function load(file, mocks) {
     finally { Module._load = original; }
 }
 
-const sprint = { id: 21, name: 'Sprint 21', state: 'closed', startDate: '2020-01-01', endDate: '2020-01-14', goal: null };
+const isoDaysAgo = days => new Date(Date.now() - days * 86_400_000).toISOString();
+const sprint = { id: 21, name: 'Sprint 21', state: 'closed', startDate: isoDaysAgo(15), endDate: isoDaysAgo(1), goal: null };
 function issue(key, issueType, status, summary = key) {
     return { key, id: key, issueType, status, summary, url: `https://example.test/${key}`, assignee: null, storyPoints: 1 };
 }
@@ -27,14 +28,14 @@ function reportFixture(overrides = {}) {
     let claimed = false;
     const jira = {
         getSprints: async state => state === 'closed' ? [sprint] : state === 'future'
-            ? [{ ...sprint, id: 22, name: 'Quarterly delivery', startDate: '2020-01-15' }] : [],
+            ? [{ ...sprint, id: 22, name: 'Quarterly delivery', startDate: isoDaysAgo(0) }] : [],
         getSprint: async () => sprint,
         searchSprintIssues: async () => [issue('T-1', 'Task', 'Done', 'Ship search'), issue('T-2', 'Task', 'To Do', 'Finish search')],
         getSprintSubtasks: async () => [],
     };
     const report = load('src\\handlers\\report.ts', {
         '../services/jira': { getJiraClient: () => jira },
-        '../config': { getScheduleConfig: () => ({ timezone: 'UTC' }) },
+        '../config': { getScheduleConfig: () => ({ timezone: 'UTC', closeReportLookbackDays: 7 }) },
         '../services/sharepoint': {
             listItems: async () => [],
             findByField: async key => key === 'teamsConfig'

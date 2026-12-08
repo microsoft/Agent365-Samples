@@ -143,6 +143,13 @@ export interface StandupSummaryBlocker {
     blockerText: string;
 }
 
+export interface StandupSummaryManualFollowUp {
+    issueKey: string;
+    url: string;
+    statusFrom: string;
+    statusTo: string;
+}
+
 export interface StandupSummaryParams {
     sprintName: string;
     dateLocal: string;
@@ -152,6 +159,8 @@ export interface StandupSummaryParams {
     missed: StandupSummaryMissed[];
     blockers: StandupSummaryBlocker[];   // still accepted for backward compat; not used here
     scrumMaster?: { aadId: string; displayName: string } | null;
+    /** Reported status changes the Jira workflow has no transition for. */
+    manualFollowUps?: StandupSummaryManualFollowUp[];
 }
 
 /** "EDP-14" -> "Task-14". Only rewrites the project prefix; number is preserved. */
@@ -218,6 +227,18 @@ export function buildStandupSummaryCard(p: StandupSummaryParams): Attachment {
         }
     }
 
+    // Manual Jira follow-ups ride on the summary card itself so they are
+    // delivered (and retried) together with it, not in a best-effort follow-up.
+    const manualFollowUps = p.manualFollowUps ?? [];
+    const manualFooter = manualFollowUps.length > 0
+        ? [{
+            type: 'TextBlock',
+            spacing: 'Medium', separator: true, wrap: true,
+            text: `**Manual Jira update needed** (no matching workflow transition): ${manualFollowUps.map(m =>
+                `${m.url ? `[${m.issueKey}](${m.url})` : m.issueKey} ${m.statusFrom} → ${m.statusTo}`).join(', ')}`,
+        }]
+        : [];
+
     // "Missed" responders (if any) go as a small footer note so the card stays
     // single-artefact, matching the client template.
     const missedFooter = p.missed.length > 0
@@ -247,6 +268,7 @@ export function buildStandupSummaryCard(p: StandupSummaryParams): Attachment {
         rows.length > 1
             ? { type: 'Table', firstRowAsHeaders: true, showGridLines: true, columns: COLUMNS, rows }
             : { type: 'TextBlock', isSubtle: true, wrap: true, text: '_No updates received._' },
+        ...manualFooter,
         ...missedFooter,
         ...smBlockerNote,
     ];

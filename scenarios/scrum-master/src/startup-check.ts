@@ -77,6 +77,7 @@ export function printStartupBanner(): void {
     console.log(row('  STANDUP_CRON', process.env.STANDUP_CRON ?? '(default)'));
     console.log(row('  NIGHTLY_CRON', process.env.NIGHTLY_CRON ?? '(default)'));
     console.log(row('  TIMEZONE', process.env.TIMEZONE ?? 'Asia/Kolkata'));
+    console.log(row('  SPRINT_REPORT_LOOKBACK_DAYS', process.env.SPRINT_REPORT_LOOKBACK_DAYS ?? '7'));
     console.log('');
     console.log('  Internal endpoints');
     console.log(row('  INTERNAL_TRIGGER_TOKEN', maskSecret(process.env.INTERNAL_TRIGGER_TOKEN)));

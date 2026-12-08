@@ -236,23 +236,28 @@ test('interrupted RunKey migration can resume without losing backfilled history'
     assert.equal(fixture.writes.filter(w => w[0] === 'post' && w[2].name === 'FanoutSnapshot').length, 1);
 });
 
-function reportFixture(kind, states = new Map(), failure = true) {
-    const selected = [], claims = [], logs = [], destinations = [];
-    const current = { id: 3, name: 'Newest', endDate: '2020-03-01' };
+const DAY_MS = 86_400_000;
+const daysAgo = days => new Date(Date.now() - days * DAY_MS).toISOString();
+
+function reportFixture(kind, states = new Map(), failure = true, closedSprints = null, lookbackDays = 7) {
+    const selected = [], claims = [], logs = [], destinations = [], lookups = [];
+    const current = { id: 3, name: 'Newest', endDate: daysAgo(1) };
     const jira = {
         getSprints: async state => state === 'closed'
-            ? [current, { ...current, id: 2, endDate: '2020-02-01' }, { ...current, id: 1, endDate: '2020-01-01' }] : [],
+            ? closedSprints ?? [current, { ...current, id: 2, endDate: daysAgo(2) }, { ...current, id: 1, endDate: daysAgo(3) }] : [],
         getActiveSprint: async () => current,
         searchSprintIssues: async id => { selected.push(id); return []; },
         getSprintSubtasks: async () => [],
     };
     const mocks = {
-        '../config': { getScheduleConfig: () => ({ timezone: 'UTC' }) },
+        '../config': { getScheduleConfig: () => ({ timezone: 'UTC', closeReportLookbackDays: lookbackDays }) },
         '../services/jira': { getJiraClient: () => jira },
         '../services/sharepoint': {
-            findByField: async (key, _field, value) => key === 'teamsConfig'
-                ? [{ fields: { ConversationRef: '{"target":"channel"}' } }]
-                : states.has(value) ? [{ fields: { State: states.get(value) } }] : [],
+            findByField: async (key, _field, value) => {
+                if (key === 'teamsConfig') return [{ fields: { ConversationRef: '{"target":"channel"}' } }];
+                lookups.push(value);
+                return states.has(value) ? [{ fields: { State: states.get(value) } }] : [];
+            },
             listItems: async () => [],
             claimSprintReport: async id => { claims.push(id); return 'claim'; },
             updateItem: async () => {},
@@ -269,7 +274,7 @@ function reportFixture(kind, states = new Map(), failure = true) {
     const mod = load(`src\\handlers\\${kind}.ts`, mocks);
     const originalWarn = console.warn;
     return {
-        selected, claims, destinations, logs,
+        selected, claims, destinations, logs, lookups,
         async run() {
             console.warn = (...args) => logs.push(args.join(' '));
             try {
@@ -293,6 +298,30 @@ test('explicitly failed close reports remain eligible for a new durable claim', 
     const fixture = reportFixture('report', new Map([['sprint-close:3', 'failed']]), false);
     assert.equal((await fixture.run()).uploaded, true);
     assert.deepEqual(fixture.claims, [3]);
+});
+
+test('automatic close selection never replays sprints that ended before the look-back window', async () => {
+    const history = Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, name: `Old ${i}`, endDate: daysAgo(30 + i * 14) }));
+    const fixture = reportFixture('report', new Map(), false, history);
+    const result = await fixture.run();
+    assert.equal(result.uploaded, false);
+    assert.equal(result.note, 'No sprint found.');
+    assert.deepEqual(fixture.claims, []);
+    assert.deepEqual(fixture.lookups, [], 'Sprints outside the window cost no delivery lookups');
+
+    const recent = { id: 200, name: 'Recent', endDate: daysAgo(2) };
+    const mixed = reportFixture('report', new Map(), false, [...history, recent]);
+    assert.equal((await mixed.run()).uploaded, true);
+    assert.deepEqual(mixed.claims, [200]);
+    assert.deepEqual(mixed.lookups, ['sprint-close:200']);
+
+    const failedOld = reportFixture('report', new Map([['sprint-close:100', 'failed']]), false, history);
+    assert.equal((await failedOld.run()).uploaded, false);
+    assert.deepEqual(failedOld.claims, [], 'Aged-out failures need an explicit sprintId');
+
+    const wider = reportFixture('report', new Map(), false, history, 45);
+    assert.equal((await wider.run()).uploaded, true);
+    assert.deepEqual(wider.claims, [100], 'The configured window bounds candidates');
 });
 
 test('both report results and logs preserve channel and final fallback connector failures', async () => {

@@ -80,6 +80,20 @@ test('cutoff configuration retains defaults and accepts positive Node-supported 
     }
 });
 
+test('close report look-back defaults to 7 days and rejects out-of-range values', () => {
+    withJiraEnv({ SPRINT_REPORT_LOOKBACK_DAYS: undefined }, () => {
+        assert.equal(getScheduleConfig().closeReportLookbackDays, 7);
+    });
+    withJiraEnv({ SPRINT_REPORT_LOOKBACK_DAYS: '14' }, () => {
+        assert.equal(getScheduleConfig().closeReportLookbackDays, 14);
+    });
+    for (const value of ['0', '366', 'invalid']) {
+        withJiraEnv({ SPRINT_REPORT_LOOKBACK_DAYS: value }, () => {
+            assert.throws(() => getScheduleConfig(), /SPRINT_REPORT_LOOKBACK_DAYS must be a finite number/);
+        });
+    }
+});
+
 test('cutoff configuration rejects invalid, nonpositive, sub-millisecond and overflowing timers', () => {
     for (const value of ['invalid', 'NaN', 'Infinity', '-Infinity', '0', '-1', '1e-20',
         String(2_147_483_648 / 3600_000), '1e308']) {
