@@ -104,5 +104,13 @@ const listener = server
     }
   });
 
-process.once('SIGINT', () => listener.close());
-process.once('SIGTERM', () => listener.close());
+let shuttingDown = false;
+function closeServer(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  listener.close();
+}
+
+// OpenAI tracing defers process exit only while another signal handler is registered.
+process.on('SIGINT', closeServer);
+process.on('SIGTERM', closeServer);

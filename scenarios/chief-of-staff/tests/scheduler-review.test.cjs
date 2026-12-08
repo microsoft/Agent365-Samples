@@ -3,6 +3,27 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
+test('shutdown closes HTTP once, waits for telemetry and persists the final state', t => {
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-shutdown-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env };
+  delete env.STATE_BACKEND;
+  delete env.STATE_DIR;
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    const child = spawnSync(process.execPath, [path.join(__dirname, 'fixtures', 'shutdown.cjs'), signal], {
+      cwd: dir, env, encoding: 'utf8', timeout: 45000, killSignal: 'SIGKILL',
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '.cos-state', `${signal}.json`), 'utf8')),
+      { phase: 'drained', closes: 1 }, signal);
+  }
+});
+
 function loadWithMocks(modulePath, mocks) {
   const saved = new Map();
   const target = require.resolve(modulePath);

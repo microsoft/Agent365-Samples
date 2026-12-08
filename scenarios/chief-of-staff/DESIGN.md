@@ -1093,9 +1093,9 @@ debounced (200 ms) write on every mutation. This makes restarts safe:
 **Atomicity:** every write goes through `writeFileSync(tmp)` → `renameSync(tmp, file)`,
 so the target file is either the old contents or the new — never torn.
 
-**Shutdown flush:** `PersistentMap` wires `process.on('exit' | 'SIGINT' | 'SIGTERM')`
-handlers that call `flushSync` on every live instance, so nodemon restarts
-and App Service shutdowns don't lose queued mutations. On a hard `kill -9`
+**Shutdown flush:** On `SIGINT` or `SIGTERM`, the host closes the HTTP listener
+and awaits telemetry shutdown. On process exit, `PersistentMap` synchronously
+flushes every live instance, including mutations made during shutdown. On a hard `kill -9`
 or power loss, up to 200 ms of mutations may be lost — acceptable trade
 for the cheap debounced writes.
 
