@@ -35,6 +35,9 @@ jobs:
     - name: Build
       run: npm run build
 
+    - name: Test endpoint routing and trace behavior
+      run: npm test
+
     - name: Verify turn-scoped MCP cleanup
       run: node --test tests/turn-client.test.cjs
 

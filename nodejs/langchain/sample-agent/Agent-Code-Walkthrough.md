@@ -162,102 +162,14 @@ agentic_altBlueprintConnectionName=service_connection
 agentic_scopes=ea9ffc3e-8a23-4a7d-836d-234d7c7565c1/.default
 ```
 
-#### B. LangChainClient Wrapper
-```typescript
-class LangChainClient implements Client {
-  private agent: any;
+#### C. LangChain client
 
-  constructor(agent: any) {
-    this.agent = agent;
-  }
-
-  async invokeAgent(userMessage: string): Promise<string> {
-    const result = await this.agent.invoke({
-      messages: [
-        {
-          role: "user",
-          content: userMessage,
-        },
-      ],
-    });
-
-    let agentMessage = '';
-
-    // Extract the content from the LangChain response
-    if (result.messages && result.messages.length > 0) {
-      const lastMessage = result.messages[result.messages.length - 1];
-      agentMessage = lastMessage.content || "No content in response";
-    }
-
-    // Fallback if result is already a string
-    if (typeof result === 'string') {
-      agentMessage = result;
-    }
-
-    if (!agentMessage) {
-      return "Sorry, I couldn't get a response from the agent :(";
-    }
-
-    return agentMessage;
-  }
-
-  async invokeInferenceScope(prompt: string) {
-    const inferenceDetails: InferenceDetails = {
-      operationName: InferenceOperationType.CHAT,
-      model: "gpt-4o-mini",
-    };
-
-    const agentDetails: AgentDetails = {
-      agentId: this.turnContext?.activity.recipient?.agenticAppId
-        || process.env.AGENT365_OBS_AGENT_ID!,
-      agentName: 'TypeScript Compliance Agent',
-      tenantId: this.turnContext?.activity.recipient?.tenantId
-        || process.env.AGENT365_OBS_TENANT_ID,
-    };
-
-    const request = {
-      conversationId: this.turnContext?.activity.conversation?.id,
-    };
-
-    let response = '';
-    const scope = InferenceScope.start(request, inferenceDetails, agentDetails);
-    try {
-      await scope.withActiveSpanAsync(async () => {
-      response = await this.invokeAgent(prompt);
-      // Record the inference response with token usage
-      scope.recordOutputMessages([response]);
-      scope.recordInputMessages([prompt]);
-      scope.recordInputTokens(45);
-      scope.recordOutputTokens(78);
-      scope.recordFinishReasons(['stop']);
-      });      
-    } catch (error) {
-      scope.recordError(error as Error);
-      throw error;
-    } finally {
-      scope.dispose();
-    }
-    return response;
-  }
-}
-```
-
-**Response Processing**:
-- **Message Extraction**: Parses LangChain's message format
-- **Content Handling**: Extracts text content from response structure
-- **Fallback Logic**: Handles various response formats gracefully
-- **Error Reporting**: Provides meaningful error messages
-
-**Observability Integration**:
-- **Inference Scoping**: Wraps agent invocations with observability tracking
-- **Token Tracking**: Records input/output tokens for monitoring
-- **Agent Details**: Captures agent ID, name, and conversation context
-- **Tenant Context**: Associates operations with tenant for multi-tenancy support
+[`LangChainClient`](src/client.ts) invokes the registered agent and returns its final message. Its middleware creates an inference span for each model call and a separate span for each tool call when the turn has a valid agent and tenant identity. It records token counts from model usage metadata when available. Message and tool payloads are excluded by default.
 
 **Client Interface**:
 ```typescript
 export interface Client {
-  invokeAgentWithScope(prompt: string): Promise<string>;
+  invokeInferenceScope(prompt: string, channelName?: string): Promise<string>;
 }
 ```
 
@@ -316,13 +228,7 @@ this.onAgentNotification("*", async (context, state, agentNotificationActivity) 
 
 ### 3. Observability Pattern
 
-**Scope-Based Tracking**:
-```typescript
-const scope = InferenceScope.start(request, inferenceDetails, agentDetails);
-// ... perform inference ...
-scope?.recordOutputMessages([response]);
-scope?.recordInputMessages([prompt]);
-```
+The [turn handler](src/agent.ts) opens one `invoke_agent` scope around the model and tool calls. Email retrieval and reply share that scope and use the Outlook channel. See [Observability export](README.md#observability-export) for export and sensitive-data capture settings.
 
 **Benefits**:
 - Comprehensive telemetry capture
@@ -332,15 +238,10 @@ scope?.recordInputMessages([prompt]);
 
 ## 🔍 Current Limitations
 
-### 1. Static Token Recording
-- Token counts are currently hardcoded in observability tracking
-- Should be replaced with actual token usage from LangChain responses
+### 1. Notification Handling
+- Email notifications retrieve the message and draft a reply. Other notification types receive an acknowledgment.
 
-### 2. Basic Notification Handling
-- Notification handler provides acknowledgment only
-- Custom business logic needs to be implemented
-
-### 3. Environment Configuration
+### 2. Environment Configuration
 - Requires proper setup of environment variables for MCP and authentication
 - Multiple authentication modes need careful configuration
 
