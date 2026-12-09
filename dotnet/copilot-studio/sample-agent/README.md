@@ -146,6 +146,33 @@ The agent uses agentic authentication to acquire tokens scoped to `https://api.p
 
 Configure the blueprint connection in `appsettings.json` under `Connections` > `ServiceConnection`.
 
+Token validation is enabled by default. Keep it enabled for deployed agents; the
+Development and Playground configurations disable it only for local testing.
+Never commit credentials. Store the connection secret using .NET user secrets:
+
+```powershell
+dotnet user-secrets set "Connections:ServiceConnection:Settings:ClientSecret" "<your-client-secret>"
+```
+
+### Observability
+
+The sample uses `Microsoft.OpenTelemetry` with a per-turn OBO token resolver.
+The runtime agent identity is resolved from the incoming activity or OBO token;
+`Agent365Observability:AgentBlueprintId` is separate blueprint metadata, not the
+runtime agent ID.
+
+Each observed message creates an `invoke_agent` span, with an `execute_tool`
+child for the Copilot Studio call. The proxy
+does not create an LLM inference span because it does not call an LLM directly.
+If the agent or tenant identity cannot be resolved, a warning is logged and the
+message is processed without A365 scopes.
+
+Set `Agent365Observability:ConsoleExporter` to `true` to inspect spans locally.
+Conversation content capture is disabled by default. For controlled local
+debugging only, explicitly set `Agent365Observability:CaptureContent` to `true`
+to include prompts, tool arguments, and responses in telemetry. Only enable
+transcript logging in a controlled local environment.
+
 ## Working with User Identity
 
 On every incoming message, the A365 platform populates `Activity.From` with basic user information — always available with no API calls or token acquisition:
@@ -238,10 +265,23 @@ finally
 ```
 
 > **Note**: Typing indicators are only visible in 1:1 chats and small group chats — not in channels.
+> Channels that reject typing activities (such as email notifications) are logged
+> at Debug level and continue without typing indicators.
 
 ## Running the Agent
 
 To set up and test this agent, refer to the [Configure Agent Testing](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/testing?tabs=dotnet) guide for complete instructions.
+
+After replacing the non-secret configuration placeholders:
+
+```powershell
+dotnet build
+dotnet run --no-launch-profile -- --environment Development
+```
+
+The local endpoint is `http://localhost:3978/api/messages`; use
+`http://localhost:3978/api/health` to verify startup. Development disables incoming
+token validation, so do not expose this endpoint publicly.
 
 ## Project Structure
 
@@ -258,6 +298,7 @@ sample-agent/
 ├── Program.cs                      # Entry point and DI configuration
 ├── AspNetExtensions.cs             # JWT token validation
 ├── appsettings.json                # Production configuration (fill in your values)
+├── appsettings.Development.json    # Local-only token validation and logging overrides
 ├── appsettings.Playground.json     # Local development configuration
 └── CopilotStudioSampleAgent.csproj
 ```
@@ -270,9 +311,20 @@ sample-agent/
 | `Microsoft.Agents.Hosting.AspNetCore` | Agent 365 hosting infrastructure |
 | `Microsoft.Agents.Authentication.Msal` | MSAL-based authentication |
 | `Microsoft.Agents.A365.Notifications` | A365 notification support |
-| `Microsoft.Agents.A365.Observability.Extensions.AgentFramework` | A365 observability |
+| `Microsoft.OpenTelemetry` | Unified OpenTelemetry distribution and A365 exporter |
+| `Microsoft.Agents.A365.Runtime` | Runtime agent identity resolution |
 
 ## Troubleshooting
+
+### No Agent 365 Activity telemetry
+
+- Check for identity-resolution warnings; local turns without an agent identity
+  are processed without A365 scopes.
+- Verify `EnableAgent365Exporter` is enabled and the agent has
+  `Agent365.Observability.OtelWrite` consent.
+- Use the runtime agent identity, not the blueprint ID, when filtering activity.
+- Enable `Agent365Observability:ConsoleExporter` to inspect spans. Console output
+  alone does not confirm that the authenticated A365 export succeeded.
 
 ### Authentication errors
 

@@ -51,6 +51,12 @@ namespace Agent365CopilotStudioSampleAgent.telemetry
             activity?.SetTag("Channel.Id", context.Activity.ChannelId?.ToString());
             activity?.SetTag("Message.Text.Length", context.Activity.Text?.Length ?? 0);
 
+            // Attribute names MAC Activity reads; the tags above are kept for local dashboards.
+            activity?.SetTag("gen_ai.conversation.id", context.Activity.Conversation?.Id);
+            activity?.SetTag("microsoft.session.id", context.Activity.Conversation?.Id);
+            activity?.SetTag("microsoft.channel.name", ResolveChannelName(context.Activity.ChannelId));
+            activity?.SetTag("user.id", context.Activity.From?.AadObjectId ?? context.Activity.From?.Id);
+
             activity?.AddEvent(new ActivityEvent("Message.Processed", DateTimeOffset.UtcNow, new()
             {
                 ["Agent.IsAgentic"] = context.IsAgenticRequest(),
@@ -61,6 +67,9 @@ namespace Agent365CopilotStudioSampleAgent.telemetry
             }));
             return activity!;
         }
+
+        private static string ResolveChannelName(string? channelId)
+            => string.IsNullOrEmpty(channelId) ? "web" : channelId;
 
         public static void FinalizeMessageHandlingActivity(Activity activity, ITurnContext context, long duration, bool success)
         {

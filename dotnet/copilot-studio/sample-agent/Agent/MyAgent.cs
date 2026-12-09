@@ -3,7 +3,9 @@
 
 using Agent365CopilotStudioSampleAgent.Client;
 using Agent365CopilotStudioSampleAgent.telemetry;
-using Microsoft.Agents.A365.Observability.Caching;
+using Microsoft.Agents.A365.Observability.Hosting.Caching;
+using Microsoft.Agents.A365.Observability.Runtime.Tracing.Contracts;
+using Microsoft.Agents.A365.Observability.Runtime.Tracing.Scopes;
 using Microsoft.Agents.A365.Runtime.Utils;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Builder.App;
@@ -27,6 +29,9 @@ namespace Agent365CopilotStudioSampleAgent.Agent
         private const string AgentWelcomeMessage = "Hello! I'm connected to Copilot Studio. Send me a message and I'll forward it to the agent!";
         private const string AgentHireMessage = "Thank you for hiring me! Looking forward to assisting you in your professional journey!";
         private const string AgentFarewellMessage = "Thank you for your time, I enjoyed working with you.";
+
+        // Trace metadata only — a reserved .invalid host keeps this from ever resolving.
+        private static readonly Uri CopilotStudioToolEndpoint = new("https://copilotstudio.agent.invalid/");
 
         private readonly IConfiguration _configuration;
         private readonly IExporterTokenCache<AgenticTokenStruct>? _agentTokenCache;
@@ -144,14 +149,14 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                 _agentTokenCache,
                 UserAuthorization,
                 authHandlerName ?? string.Empty,
+                _configuration,
                 _logger,
-                async () =>
+                async (obs) =>
                 {
                     // Send an immediate acknowledgment
                     await turnContext.SendActivityAsync(MessageFactory.Text("Got it — working on it…"), cancellationToken).ConfigureAwait(false);
 
-                    // Send typing indicator
-                    await turnContext.SendActivityAsync(Activity.CreateTypingActivity(), cancellationToken).ConfigureAwait(false);
+                    var typingSupported = await SendTypingSafeAsync(turnContext, _logger, cancellationToken).ConfigureAwait(false);
 
                     // Background typing loop
                     using var typingCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -159,10 +164,10 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                     {
                         try
                         {
-                            while (!typingCts.IsCancellationRequested)
+                            while (typingSupported && !typingCts.IsCancellationRequested)
                             {
                                 await Task.Delay(TimeSpan.FromSeconds(4), typingCts.Token).ConfigureAwait(false);
-                                await turnContext.SendActivityAsync(Activity.CreateTypingActivity(), typingCts.Token).ConfigureAwait(false);
+                                typingSupported = await SendTypingSafeAsync(turnContext, _logger, typingCts.Token).ConfigureAwait(false);
                             }
                         }
                         catch (OperationCanceledException) { /* expected on cancel */ }
@@ -179,7 +184,12 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                             _httpClientFactory,
                             _logger);
 
-                        var response = await client.InvokeAgentAsync(userText);
+                        var response = await InvokeCopilotStudioObservedAsync(client, obs, userText).ConfigureAwait(false);
+
+                        if (obs.CaptureContent)
+                        {
+                            obs.InvokeScope?.RecordOutputMessages(new[] { response });
+                        }
 
                         await turnContext.SendActivityAsync(MessageFactory.Text(response), cancellationToken).ConfigureAwait(false);
                     }
@@ -203,6 +213,60 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                         }
                     }
                 });
+        }
+
+        // The agent channel (email / notification turns) rejects 'typing'; never fail a turn over it.
+        private static async Task<bool> SendTypingSafeAsync(ITurnContext turnContext, ILogger logger, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await turnContext.SendActivityAsync(Activity.CreateTypingActivity(), cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Channel rejected the typing indicator; continuing without it.");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Invokes the Copilot Studio agent inside an <c>execute_tool</c> scope so the downstream
+        /// call shows up as a child of the turn's <c>invoke_agent</c> span in MAC Activity.
+        /// </summary>
+        private static async Task<string> InvokeCopilotStudioObservedAsync(
+            ICopilotStudioAgentClient client,
+            A365ObservationContext obs,
+            string userText)
+        {
+            if (!obs.IsEnabled)
+            {
+                return await client.InvokeAgentAsync(userText).ConfigureAwait(false);
+            }
+
+            using var toolScope = ExecuteToolScope.Start(
+                request: obs.Request!,
+                details: new ToolCallDetails(
+                    toolName: "copilot_studio_agent",
+                    arguments: obs.CaptureContent ? userText : string.Empty,
+                    toolCallId: Guid.NewGuid().ToString(),
+                    description: "Forwards the user's message to the configured Copilot Studio agent.",
+                    toolType: "agent",
+                    endpoint: CopilotStudioToolEndpoint),
+                agentDetails: obs.AgentDetails!,
+                userDetails: obs.UserDetails!);
+
+            var response = await client.InvokeAgentAsync(userText).ConfigureAwait(false);
+            if (obs.CaptureContent)
+            {
+                toolScope.RecordResponse(response);
+            }
+
+            return response;
         }
     }
 }
