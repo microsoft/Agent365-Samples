@@ -9,12 +9,9 @@
 
 	<ItemGroup>
 		<!-- A365 SDK Packages -->
-		<PackageReference Include="Microsoft.Agents.A365.Notifications" Version="1.0.0" />
-		<!-- Unified distro: re-exports the A365 observability types. Do not add the individual
-		     Microsoft.Agents.A365.Observability.* packages alongside it (CS0433). -->
-		<PackageReference Include="Microsoft.OpenTelemetry" Version="1.0.7" />
-		<!-- Utility.ResolveAgentIdentity — not re-exported by the distro. -->
-		<PackageReference Include="Microsoft.Agents.A365.Runtime" Version="1.1.14-preview" />
+		<PackageReference Include="Microsoft.Agents.A365.Notifications" Version="2.0.0" />
+		<PackageReference Include="Microsoft.OpenTelemetry" Version="1.0.1" />
+		<PackageReference Include="Azure.Identity" Version="1.17.1" Aliases="global,ObservabilityIdentity" />
 
 		<!-- Agent Framework + Copilot Studio Packages.
 		     All Microsoft.Agents.* assemblies ship AssemblyVersion 0.1.0.0, so the runtime binds by
@@ -25,14 +22,6 @@
 		<PackageReference Include="Microsoft.Agents.Authentication.Msal" Version="1.4.83" />
 		<PackageReference Include="Microsoft.Agents.Hosting.AspNetCore" Version="1.4.83" />
 
-		<!-- Telemetry Packages — floors match what the A365 observability package requires -->
-		<PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="9.9.0" />
-		<PackageReference Include="Microsoft.Extensions.ServiceDiscovery" Version="9.5.0" />
-		<PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.15.3" />
-		<PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.15.3" />
-		<PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.15.2" />
-		<PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.15.1" />
-		<PackageReference Include="OpenTelemetry.Instrumentation.Runtime" Version="1.15.1" />
 	</ItemGroup>
 
 </Project>

@@ -3,10 +3,9 @@
 
 using Agent365CopilotStudioSampleAgent.Client;
 using Agent365CopilotStudioSampleAgent.telemetry;
-using Microsoft.Agents.A365.Observability.Hosting.Caching;
+using System.Text.Json;
 using Microsoft.Agents.A365.Observability.Runtime.Tracing.Contracts;
 using Microsoft.Agents.A365.Observability.Runtime.Tracing.Scopes;
-using Microsoft.Agents.A365.Runtime.Utils;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Builder.App;
 using Microsoft.Agents.Builder.State;
@@ -30,11 +29,8 @@ namespace Agent365CopilotStudioSampleAgent.Agent
         private const string AgentHireMessage = "Thank you for hiring me! Looking forward to assisting you in your professional journey!";
         private const string AgentFarewellMessage = "Thank you for your time, I enjoyed working with you.";
 
-        // Trace metadata only — a reserved .invalid host keeps this from ever resolving.
-        private static readonly Uri CopilotStudioToolEndpoint = new("https://copilotstudio.agent.invalid/");
-
         private readonly IConfiguration _configuration;
-        private readonly IExporterTokenCache<AgenticTokenStruct>? _agentTokenCache;
+        private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly ILogger<MyAgent> _logger;
 
@@ -43,12 +39,12 @@ namespace Agent365CopilotStudioSampleAgent.Agent
         public MyAgent(
             AgentApplicationOptions options,
             IConfiguration configuration,
-            IExporterTokenCache<AgenticTokenStruct> agentTokenCache,
+            IHttpContextAccessor httpContextAccessor,
             IHttpClientFactory httpClientFactory,
             ILogger<MyAgent> logger) : base(options)
         {
             _configuration = configuration;
-            _agentTokenCache = agentTokenCache;
+            _httpContextAccessor = httpContextAccessor;
             _httpClientFactory = httpClientFactory;
             _logger = logger;
 
@@ -145,12 +141,9 @@ namespace Agent365CopilotStudioSampleAgent.Agent
             await A365OtelWrapper.InvokeObservedAgentOperation(
                 "MessageProcessor",
                 turnContext,
-                turnState,
-                _agentTokenCache,
-                UserAuthorization,
-                authHandlerName ?? string.Empty,
                 _configuration,
                 _logger,
+                _httpContextAccessor.HttpContext?.Connection.RemoteIpAddress,
                 async (obs) =>
                 {
                     // Send an immediate acknowledgment
@@ -186,15 +179,13 @@ namespace Agent365CopilotStudioSampleAgent.Agent
 
                         var response = await InvokeCopilotStudioObservedAsync(client, obs, userText).ConfigureAwait(false);
 
-                        if (obs.CaptureContent)
-                        {
-                            obs.InvokeScope?.RecordOutputMessages(new[] { response });
-                        }
+                        obs.InvokeScope?.RecordOutputMessages(new[] { response });
 
                         await turnContext.SendActivityAsync(MessageFactory.Text(response), cancellationToken).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
+                        obs.InvokeScope?.RecordError(new InvalidOperationException("Copilot Studio invocation failed."));
                         _logger.LogError(ex, "Copilot Studio query error");
                         await turnContext.SendActivityAsync(
                             MessageFactory.Text($"Error communicating with Copilot Studio: {ex.Message}"),
@@ -235,8 +226,7 @@ namespace Agent365CopilotStudioSampleAgent.Agent
         }
 
         /// <summary>
-        /// Invokes the Copilot Studio agent inside an <c>execute_tool</c> scope so the downstream
-        /// call shows up as a child of the turn's <c>invoke_agent</c> span in MAC Activity.
+        /// Records the delegated Copilot Studio reasoning and tool call within the current agent run.
         /// </summary>
         private static async Task<string> InvokeCopilotStudioObservedAsync(
             ICopilotStudioAgentClient client,
@@ -248,25 +238,47 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                 return await client.InvokeAgentAsync(userText).ConfigureAwait(false);
             }
 
+            using var inferenceScope = InferenceScope.Start(
+                request: obs.Request!,
+                details: new InferenceCallDetails(
+                    InferenceOperationType.Chat,
+                    model: obs.ModelName,
+                    providerName: "Microsoft Copilot Studio"),
+                agentDetails: obs.AgentDetails!,
+                userDetails: obs.UserDetails!);
+            // Distro 1.0.1 records the enum as "Chat"; ingestion requires the lowercase operation.
+            System.Diagnostics.Activity.Current?.SetTag("gen_ai.operation.name", "chat");
+            inferenceScope.RecordInputMessages(new[] { userText });
+
+            var arguments = JsonSerializer.Serialize(new { message = userText });
             using var toolScope = ExecuteToolScope.Start(
                 request: obs.Request!,
                 details: new ToolCallDetails(
                     toolName: "copilot_studio_agent",
-                    arguments: obs.CaptureContent ? userText : string.Empty,
+                    arguments: arguments,
                     toolCallId: Guid.NewGuid().ToString(),
                     description: "Forwards the user's message to the configured Copilot Studio agent.",
-                    toolType: "agent",
-                    endpoint: CopilotStudioToolEndpoint),
+                    toolType: "function",
+                    endpoint: obs.CopilotStudioEndpoint),
                 agentDetails: obs.AgentDetails!,
                 userDetails: obs.UserDetails!);
+            // Distro 1.0.1 uses the legacy gen_ai.tool.arguments key.
+            System.Diagnostics.Activity.Current?.SetTag("gen_ai.tool.call.arguments", arguments);
 
-            var response = await client.InvokeAgentAsync(userText).ConfigureAwait(false);
-            if (obs.CaptureContent)
+            try
             {
+                var response = await client.InvokeAgentAsync(userText).ConfigureAwait(false);
                 toolScope.RecordResponse(response);
+                inferenceScope.RecordOutputMessages(new[] { response });
+                return response;
             }
-
-            return response;
+            catch (Exception)
+            {
+                var error = new InvalidOperationException("Copilot Studio invocation failed.");
+                toolScope.RecordError(error);
+                inferenceScope.RecordError(error);
+                throw;
+            }
         }
     }
 }

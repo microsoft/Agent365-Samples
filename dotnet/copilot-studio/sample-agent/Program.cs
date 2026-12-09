@@ -4,7 +4,7 @@
 using Agent365CopilotStudioSampleAgent;
 using Agent365CopilotStudioSampleAgent.Agent;
 using Agent365CopilotStudioSampleAgent.telemetry;
-using Microsoft.Agents.A365.Observability.Hosting.Caching;
+using Agent365.Samples.Observability;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Core;
 using Microsoft.Agents.Hosting.AspNetCore;
@@ -15,38 +15,28 @@ using System.Reflection;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Setup OpenTelemetry
-builder.ConfigureOpenTelemetry();
-
 builder.Configuration.AddUserSecrets(Assembly.GetExecutingAssembly());
+using var observabilityTokens = ObservabilityAppTokenFactory.CreateIfEnabled(builder.Configuration);
+builder.ConfigureCopilotStudioTelemetry();
 builder.Services.AddControllers();
 builder.Services.AddHttpClient("WebClient", client => client.Timeout = TimeSpan.FromSeconds(600));
 builder.Services.AddHttpContextAccessor();
 builder.Logging.AddConsole();
 
 // **********  Configure A365 Services **********
-// OBO path: MyAgent registers a per-turn token generator on this cache, and the exporter
-// resolves it back out per (agentId, tenantId) when it POSTs spans.
-var agenticTokenCache = new AgenticTokenCache();
-builder.Services.AddSingleton<IExporterTokenCache<AgenticTokenStruct>>(agenticTokenCache);
-
 builder.UseMicrosoftOpenTelemetry(o =>
 {
-    // Set Agent365Observability:ConsoleExporter=true to also print spans to stdout in Production.
-    var consoleSpans = builder.Configuration.GetValue(
-        "Agent365Observability:ConsoleExporter",
-        builder.Environment.IsDevelopment());
+    o.Exporters = observabilityTokens is not null ? ExportTarget.Agent365 : (ExportTarget)0;
+    if (builder.Environment.IsDevelopment() || builder.Environment.EnvironmentName == "Playground")
+    {
+        o.Exporters |= ExportTarget.Console;
+    }
 
-    o.Exporters = consoleSpans
-        ? ExportTarget.Agent365 | ExportTarget.Console
-        : ExportTarget.Agent365;
-
-    // ConfigureOpenTelemetry() already registers these; enabling them here duplicates spans.
-    o.Instrumentation.EnableAspNetCoreInstrumentation = false;
-    o.Instrumentation.EnableHttpClientInstrumentation = false;
-
-    o.Agent365.TokenResolver = (agentId, tenantId) =>
-        agenticTokenCache.GetObservabilityToken(agentId, tenantId);
+    if (observabilityTokens is not null)
+    {
+        o.Agent365.Exporter.UseS2SEndpoint = true;
+        o.Agent365.Exporter.TokenResolver = observabilityTokens.ResolveAsync;
+    }
 });
 // **********  END Configure A365 Services **********
 
@@ -82,10 +72,7 @@ app.UseAuthorization();
 // Map the /api/messages endpoint to the AgentApplication
 var messagesEndpoint = app.MapPost("/api/messages", async (HttpRequest request, HttpResponse response, IAgentHttpAdapter adapter, IAgent agent, CancellationToken cancellationToken) =>
 {
-    await AgentMetrics.InvokeObservedHttpOperation("agent.process_message", async () =>
-    {
-        await adapter.ProcessAsync(request, response, agent, cancellationToken);
-    }).ConfigureAwait(false);
+    await adapter.ProcessAsync(request, response, agent, cancellationToken);
 });
 
 if (app.Configuration.GetValue("TokenValidation:Enabled", true))

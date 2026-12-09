@@ -41,7 +41,7 @@ namespace Agent365CopilotStudioSampleAgent.telemetry
             "conversations",
             "Number of active conversations");
 
-        public static Activity InitializeMessageHandlingActivity(string handlerName, ITurnContext context)
+        public static Activity? InitializeMessageHandlingActivity(string handlerName, ITurnContext context)
         {
             var activity = ActivitySource.StartActivity(handlerName);
             activity?.SetTag("Activity.Type", context.Activity.Type.ToString());
@@ -65,13 +65,13 @@ namespace Agent365CopilotStudioSampleAgent.telemetry
                 ["Message.Id"] = context.Activity.Id,
                 ["Message.Text.Length"] = context.Activity.Text?.Length ?? 0
             }));
-            return activity!;
+            return activity;
         }
 
         private static string ResolveChannelName(string? channelId)
             => string.IsNullOrEmpty(channelId) ? "web" : channelId;
 
-        public static void FinalizeMessageHandlingActivity(Activity activity, ITurnContext context, long duration, bool success)
+        public static void FinalizeMessageHandlingActivity(Activity? activity, ITurnContext context, long duration, bool success)
         {
             MessageProcessingDuration.Record(duration,
                     new("Conversation.Id", context.Activity.Conversation?.Id ?? "unknown"),
@@ -114,10 +114,10 @@ namespace Agent365CopilotStudioSampleAgent.telemetry
             }
         }
 
-        public static async Task InvokeObservedAgentOperation(string operationName, ITurnContext context, Func<Task> func)
+        public static async Task InvokeObservedAgentOperation(string operationName, ITurnContext context, Func<Task> func, bool createActivity = true)
         {
             MessageProcessedCounter.Add(1);
-            var activity = InitializeMessageHandlingActivity(operationName, context);
+            var activity = createActivity ? InitializeMessageHandlingActivity(operationName, context) : null;
             var routeStopwatch = Stopwatch.StartNew();
             bool success = false;
             try

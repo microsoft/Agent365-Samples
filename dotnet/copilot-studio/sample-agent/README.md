@@ -2,6 +2,13 @@
 
 This sample demonstrates how to integrate a **Microsoft Copilot Studio** agent with the **Microsoft 365 Agents SDK** and **Agent 365 SDK** in .NET. It enables enterprise developers to bridge low-code Copilot Studio agents into Agent 365 managed environments with full feature parity.
 
+## Overview
+
+The sample forwards messages using the user's existing Copilot Studio OBO flow.
+Its own Agent 365 telemetry uses a separate app-only OBS token for the runtime
+agent instance. Copilot Studio's telemetry is independent and does not prove that
+this proxy has exported its own spans.
+
 ## Why use this integration?
 
 | Copilot Studio | Agent 365 SDK | Together |
@@ -154,24 +161,97 @@ Never commit credentials. Store the connection secret using .NET user secrets:
 dotnet user-secrets set "Connections:ServiceConnection:Settings:ClientSecret" "<your-client-secret>"
 ```
 
-### Observability
+## Observability
 
-The sample uses `Microsoft.OpenTelemetry` with a per-turn OBO token resolver.
-The runtime agent identity is resolved from the incoming activity or OBO token;
-`Agent365Observability:AgentBlueprintId` is separate blueprint metadata, not the
-runtime agent ID.
+### Required OBS-only application credentials
 
-Each observed message creates an `invoke_agent` span, with an `execute_tool`
-child for the Copilot Studio call. The proxy
-does not create an LLM inference span because it does not call an LLM directly.
-If the agent or tenant identity cannot be resolved, a warning is logged and the
-message is processed without A365 scopes.
+Export is disabled by default, matching the other .NET samples. To export this
+sample's spans, configure the separate OBS identity and enable export:
 
-Set `Agent365Observability:ConsoleExporter` to `true` to inspect spans locally.
-Conversation content capture is disabled by default. For controlled local
-debugging only, explicitly set `Agent365Observability:CaptureContent` to `true`
-to include prompts, tool arguments, and responses in telemetry. Only enable
-transcript logging in a controlled local environment.
+```json
+{
+  "EnableAgent365Exporter": true,
+  "Agent365Observability": {
+    "TenantId": "<<AGENT_HOME_TENANT_ID>>",
+    "AgentId": "<<AGENT_INSTANCE_CLIENT_ID>>",
+    "AgentName": "Copilot Studio Agent",
+    "AgentDescription": "Routes messages to a published Copilot Studio agent",
+    "AgentBlueprintId": "<<BLUEPRINT_CLIENT_ID>>",
+    "BlueprintClientId": "<<BLUEPRINT_CLIENT_ID>>",
+    "UseManagedIdentity": true,
+    "ManagedIdentityClientId": ""
+  }
+}
+```
+
+`AgentId` is the runtime agent instance **application/client ID**, not a service
+principal object ID, agent-user ID, or blueprint ID. The
+[sample-local OBS provider](Observability/ObservabilityAppTokenProvider.cs) is
+the same implementation used by the other .NET samples on `main`. It acquires
+an app-only token through the blueprint FMI exchange, validates its audience,
+tenant, agent identity and application claims, and caches it until refresh is
+needed. Delegated tokens are rejected; there is no OBO or business credential
+fallback for telemetry.
+
+An empty `ManagedIdentityClientId` selects the system-assigned identity. For a
+user-assigned identity, supply its client ID. The managed identity must already
+be configured as a federated credential on the blueprint. For local secret-based
+testing, set `UseManagedIdentity=false` and supply the OBS-only secret separately:
+
+```powershell
+dotnet user-secrets set "Agent365Observability:BlueprintClientSecret" "<your-blueprint-client-secret>"
+```
+
+Environment variables use the standard double-underscore form, for example
+`Agent365Observability__BlueprintClientSecret`. Never commit credentials.
+The existing `Connections:ServiceConnection` settings, Copilot Studio OBO tokens,
+and Graph/MCP permissions are independent and are not changed by OBS export.
+
+The provider is single-instance: configured tenant/agent IDs must match the
+incoming turn. Never rewrite turn identities to bypass a mismatch. Multi-instance
+hosting needs per-agent/per-tenant credential caching. Sovereign clouds require
+provider changes; the copied provider uses the public Entra authority.
+For AI Teammates, complete the observability application-role step printed by
+`a365 setup all --aiteammate`. See the repository's
+[S2S observability guide](../../../docs/observability-s2s.md) for the token contract.
+
+### Semantic spans and run context
+
+Each observed message emits exactly one `invoke_agent` scope. The delegated
+Copilot Studio call is recorded as a `chat` inference with model name
+`copilot-studio:<schemaName>` and an `execute_tool` child named
+`copilot_studio_agent`. The model name describes delegated reasoning; it does not
+identify Copilot Studio's underlying model or imply a direct model API call.
+Input/output messages, JSON tool arguments, responses, and sanitized failures
+are recorded on these scopes.
+
+Agent identity and agent-user context come from `Activity.Recipient`; human
+caller context comes from `Activity.From`, keeping the two identities separate.
+Email is read from the account's `email`/`userPrincipalName` properties or an
+email-valued channel ID. Missing identity/email fields produce a warning rather
+than fabricated user data. Client address uses the incoming HTTP peer address;
+`0.0.0.0` denotes an unavailable address outside an HTTP turn.
+Conversation, channel, session, and identity baggage is shared by child spans.
+Turns without a valid runtime agent/tenant identity are processed without A365
+scopes and log an explicit warning.
+
+Production exports only to Agent 365. Development and Playground additionally
+enable console export. **Telemetry contains conversation content and identity
+data**; enable export only with appropriate data-handling approval, and do not
+collect or share prompts containing credentials. Console output and transcript
+logs must remain limited to controlled local testing.
+
+### Verify this sample's export
+
+1. Configure OBS credentials and enable export in the running deployment.
+2. Send a new message through the deployed agent, not just the health endpoint.
+3. Check exporter diagnostics for token/identity failures and successful export.
+4. Confirm matching `InvokeAgent`, `InferenceCall`, and `ExecuteToolBySDK`
+   records for the **runtime agent ID** in Defender after ingestion.
+
+Purview events generated by Copilot Studio, successful HTTP health checks,
+console spans, and passing offline tests are not proof that this sample's spans
+reached Agent 365 or Defender.
 
 ## Working with User Identity
 
@@ -291,6 +371,7 @@ sample-agent/
 │   └── MyAgent.cs                  # Main agent — routes messages to Copilot Studio
 ├── Client/
 │   └── CopilotStudioAgentClient.cs # Copilot Studio client wrapper + factory
+├── Observability/                  # Sample-local OBS app-token factory and provider
 ├── telemetry/
 │   ├── AgentOTELExtensions.cs      # OpenTelemetry setup
 │   ├── AgentMetrics.cs             # Custom metrics and tracing
@@ -312,7 +393,7 @@ sample-agent/
 | `Microsoft.Agents.Authentication.Msal` | MSAL-based authentication |
 | `Microsoft.Agents.A365.Notifications` | A365 notification support |
 | `Microsoft.OpenTelemetry` | Unified OpenTelemetry distribution and A365 exporter |
-| `Microsoft.Agents.A365.Runtime` | Runtime agent identity resolution |
+| `Azure.Identity` | Managed identity assertions for OBS-only token acquisition |
 
 ## Troubleshooting
 
@@ -320,11 +401,24 @@ sample-agent/
 
 - Check for identity-resolution warnings; local turns without an agent identity
   are processed without A365 scopes.
-- Verify `EnableAgent365Exporter` is enabled and the agent has
-  `Agent365.Observability.OtelWrite` consent.
+- Verify `EnableAgent365Exporter` is enabled, the runtime agent instance is
+  registered, and its observability application authorization is configured.
+- The OBS provider must receive app-only tokens. Token acquisition or identity
+  mismatches fail explicitly without falling back to the Copilot Studio OBO token.
 - Use the runtime agent identity, not the blueprint ID, when filtering activity.
-- Enable `Agent365Observability:ConsoleExporter` to inspect spans. Console output
-  alone does not confirm that the authenticated A365 export succeeded.
+- Inspect console spans only in Development/Playground. Console output alone does
+  not confirm that the authenticated A365 export succeeded.
+
+### Offline observability checks
+
+From the repository root:
+
+```powershell
+dotnet test tests\e2e\Agent365.E2E.Tests.csproj --filter FullyQualifiedName~CopilotStudioObservabilityTests
+```
+
+These tests capture actual SDK scopes and mock token HTTP exchanges; they do not
+contact Entra, Copilot Studio, or Agent 365.
 
 ### Authentication errors
 
