@@ -33,7 +33,8 @@ namespace Agent365CopilotStudioSampleAgent.telemetry
             IConfiguration configuration,
             ILogger logger,
             IPAddress? clientAddress,
-            Func<A365ObservationContext, Task> func)
+            Func<A365ObservationContext, Task> func,
+            string? inputText = null)
         {
             var activity = turnContext.Activity;
             var recipient = activity.Recipient;
@@ -93,7 +94,7 @@ namespace Agent365CopilotStudioSampleAgent.telemetry
                 userEmail: callerEmail,
                 userName: from?.Name ?? string.Empty,
                 userClientIP: clientAddress ?? IPAddress.Any);
-            var userText = activity.Text?.Trim() ?? string.Empty;
+            var userText = inputText ?? activity.Text?.Trim() ?? string.Empty;
             var request = new ObsRequest(
                 content: userText,
                 sessionId: conversationId,

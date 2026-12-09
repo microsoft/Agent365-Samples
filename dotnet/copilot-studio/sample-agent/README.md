@@ -281,6 +281,23 @@ _logger.LogDebug(
     fromAccount?.AadObjectId ?? "(none)");
 ```
 
+## Email Notifications
+
+The email-specific notification route runs before generic message handling.
+It reads the notification's `EmailReference` ID, conversation ID, and HTML body,
+then forwards that context to Copilot Studio even when `Activity.Text` is empty.
+Email content is explicitly marked as untrusted data in the request.
+
+Replies use `EmailResponse.CreateEmailResponseActivity`, not a plain-text chat
+activity. Copilot Studio's reply is HTML-encoded before it is embedded in the
+email response entity. Email notifications do not send chat acknowledgments or
+typing indicators. Missing email context and downstream errors also produce an
+email-formatted response.
+
+When a notification contains a reference but no body, the published Copilot
+Studio agent needs its own configured tool/connector to retrieve the email.
+This proxy does not silently acquire new Graph permissions or read the mailbox.
+
 ## Handling Agent Install and Uninstall
 
 When a user installs (hires) or uninstalls (removes) the agent, the A365 platform sends an `InstallationUpdate` activity. The sample handles this in `OnInstallationUpdateAsync` ([MyAgent.cs](Agent/MyAgent.cs)):
@@ -421,11 +438,12 @@ sample-agent/
 From the repository root:
 
 ```powershell
-dotnet test tests\e2e\Agent365.E2E.Tests.csproj --filter FullyQualifiedName~CopilotStudioObservabilityTests
+dotnet test tests\e2e\Agent365.E2E.Tests.csproj --filter FullyQualifiedName~CopilotStudio
 ```
 
-These tests capture actual SDK scopes and mock token HTTP exchanges; they do not
-contact Entra, Copilot Studio, or Agent 365.
+These tests capture actual SDK scopes, mock token HTTP exchanges, verify
+conversation-state persistence, and exercise email routing and response entities.
+They do not contact Entra, Copilot Studio, or Agent 365.
 
 ### Authentication errors
 
