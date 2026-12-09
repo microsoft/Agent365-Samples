@@ -175,7 +175,8 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                             turnContext,
                             _configuration,
                             _httpClientFactory,
-                            _logger);
+                            _logger,
+                            turnState);
 
                         var response = await InvokeCopilotStudioObservedAsync(client, obs, userText).ConfigureAwait(false);
 

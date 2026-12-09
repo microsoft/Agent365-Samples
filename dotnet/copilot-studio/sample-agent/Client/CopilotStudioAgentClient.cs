@@ -3,8 +3,10 @@
 
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Builder.App.UserAuth;
+using Microsoft.Agents.Builder.State;
 using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.CopilotStudio.Client;
+using Microsoft.Agents.CopilotStudio.Client.Interfaces;
 
 namespace Agent365CopilotStudioSampleAgent.Client
 {
@@ -25,14 +27,18 @@ namespace Agent365CopilotStudioSampleAgent.Client
     /// </summary>
     public class CopilotStudioAgentClient : ICopilotStudioAgentClient
     {
-        private readonly CopilotClient _client;
+        private const string ConversationIdKey = "copilotStudio.conversationId";
+        private readonly ICopilotClient _client;
         private readonly ILogger _logger;
+        private readonly ITurnState _turnState;
         private string _conversationId = string.Empty;
 
-        public CopilotStudioAgentClient(CopilotClient client, ILogger logger)
+        public CopilotStudioAgentClient(ICopilotClient client, ILogger logger, ITurnState turnState)
         {
             _client = client;
             _logger = logger;
+            _turnState = turnState;
+            _conversationId = turnState.Conversation.GetValue<string?>(ConversationIdKey, () => null) ?? string.Empty;
         }
 
         /// <summary>
@@ -52,6 +58,12 @@ namespace Agent365CopilotStudioSampleAgent.Client
                         if (activity.Conversation?.Id is not null)
                         {
                             _conversationId = activity.Conversation.Id;
+                            _turnState.Conversation.SetValue(ConversationIdKey, _conversationId);
+                        }
+
+                        if (string.IsNullOrWhiteSpace(_conversationId))
+                        {
+                            throw new InvalidOperationException("Copilot Studio did not return a conversation ID.");
                         }
 
                         if (activity.Type == ActivityTypes.Message && !string.IsNullOrEmpty(activity.Text))
@@ -97,7 +109,8 @@ namespace Agent365CopilotStudioSampleAgent.Client
             ITurnContext turnContext,
             IConfiguration configuration,
             IHttpClientFactory httpClientFactory,
-            ILogger logger)
+            ILogger logger,
+            ITurnState turnState)
         {
             // Load connection settings from the "CopilotStudio" config section
             var settings = LoadConnectionSettings(configuration);
@@ -124,7 +137,7 @@ namespace Agent365CopilotStudioSampleAgent.Client
             };
 
             var copilotClient = new CopilotClient(settings, httpClientFactory, tokenProvider, logger, "WebClient");
-            return Task.FromResult<ICopilotStudioAgentClient>(new CopilotStudioAgentClient(copilotClient, logger));
+            return Task.FromResult<ICopilotStudioAgentClient>(new CopilotStudioAgentClient(copilotClient, logger, turnState));
         }
 
         private static ConnectionSettings LoadConnectionSettings(IConfiguration configuration)

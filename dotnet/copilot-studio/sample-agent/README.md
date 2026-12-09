@@ -51,6 +51,13 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 The agent does **not** call an LLM directly. Instead, it delegates all reasoning to a published Copilot Studio agent via the Power Platform API.
 
+The downstream Copilot Studio conversation ID is stored in the upstream
+conversation state and restored into a fresh client on each turn. Follow-up
+messages retain context without reusing a previous turn's authentication closure.
+Separate upstream conversations keep separate downstream sessions. MemoryStorage
+is used for local testing; deployed agents need durable conversation storage to
+retain this mapping across restarts or multiple hosting instances.
+
 ## Prerequisites
 
 - [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) or later
