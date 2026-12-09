@@ -7,6 +7,20 @@ This repository contains sample agents and prompts for building with the Microso
 
 ## SDK Versions
 
+The samples that depend on the Agent 365 SDK target **3.0.0** for notifications, runtime, tooling, and tooling extensions. The Microsoft 365 Agents SDK (hosting, identity, and activities), Microsoft OpenTelemetry distros, and AI frameworks are separately versioned; their version numbers do not need to match Agent 365.
+
+### Observability packages
+
+Agent 365 observability uses the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry): `Microsoft.OpenTelemetry` (.NET), `@microsoft/opentelemetry` (Node.js), and `microsoft-opentelemetry` (Python). The earlier Agent 365 observability packages (`Microsoft.Agents.A365.Observability*`, `@microsoft/agents-a365-observability*`, and `microsoft-agents-a365-observability-*`) are deprecated and are retired in Agent 365 SDK v3.
+
+### Runtime requirements
+
+| Language | Minimum runtime |
+|---|---|
+| C# / .NET | [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for projects that reference Agent 365 SDK v3. See each project's `.csproj` for its target framework. |
+| Node.js / TypeScript | For samples using `@microsoft/opentelemetry` 1.6.0, use 22.23.4+ on Node 22, 24.22.1+ on Node 24, or 26.12.1+. Check the sample's `package.json` for additional requirements (Devin requires Node 24 or later). |
+| Python | Python 3.11 or later (the CrewAI sample supports 3.11 through 3.13). |
+
 ### Observability S2S export
 
 Agent 365 OBS export uses the S2S `/observabilityService/.../otlp/...` route with an app-only token for the agent instance. This changes telemetry transport only: preserve business MCP/Graph/OBO authentication, development bearer-token flows, and original user/agent baggage.
@@ -21,13 +35,9 @@ AI Teammates should complete the `Agent365.Observability.OtelWrite` application-
 
 See [Agent 365 observability S2S export](docs/observability-s2s.md) for configuration snippets, token contract details, and offline validation commands.
 
-The SDK versions used by each sample are displayed in the **E2E test workflow summaries**. Each E2E run installs the latest compatible packages and logs the resolved versions.
+The SDK versions used by the samples covered by end-to-end tests are displayed in the **E2E test workflow summaries**. Each E2E run installs the latest compatible packages and logs the resolved versions.
 
-📦 **View SDK Versions**: Click any E2E status badge above, then select a workflow run and view the **"Log SDK Versions"** step in the job summary.
-
-Most samples use flexible version constraints (`>=`, `^`, `*-beta.*`) to pick up
-compatible SDK releases. Legacy Node.js samples pin their tested SDK family to
-preserve compatible tracing APIs and S2S exporter options.
+**View SDK versions:** Open a sample's E2E workflow, such as [.NET Semantic Kernel](https://github.com/microsoft/Agent365-Samples/actions/workflows/e2e-dotnet-semantic-kernel.yml), [Node.js LangChain](https://github.com/microsoft/Agent365-Samples/actions/workflows/e2e-nodejs-langchain.yml), or [Python Agent Framework](https://github.com/microsoft/Agent365-Samples/actions/workflows/e2e-python-agent-framework.yml). Select a run and open the **Log SDK Versions** step.
 
 > #### Note:
 > Use the information in this README to contribute to this open-source project. To learn about using this SDK in your projects, refer to the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).

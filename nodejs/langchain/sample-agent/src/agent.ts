@@ -11,7 +11,7 @@ import { AgentNotificationActivity, NotificationType, createEmailResponseActivit
 import { BaggageBuilder, BaggageBuilderUtils, InvokeAgentScope } from '@microsoft/opentelemetry';
 import type { A365Request, CallerDetails, InvokeAgentScopeDetails } from '@microsoft/opentelemetry';
 import { buildAgentDetails, captureSensitiveData, resolveChannelName } from './observability';
-import { Client, getClient } from './client';
+import { withTurnClient } from './client';
 
 const EMAIL_CHANNEL_NAME = 'outlook';
 
@@ -93,8 +93,8 @@ export class A365Agent extends AgentApplication<TurnState> {
     try {
       await this.runTraced(turnContext, userMessage, async (scope) => {
         if (captureSensitiveData()) scope?.recordInputMessages([userMessage]);
-        const client: Client = await getClient(this.authorization, A365Agent.authHandlerName, turnContext, displayName);
-        const response = await client.invokeInferenceScope(userMessage);
+        const response = await withTurnClient(this.authorization, A365Agent.authHandlerName, turnContext,
+          client => client.invokeInferenceScope(userMessage), displayName);
         if (captureSensitiveData()) scope?.recordOutputMessages([response]);
         await turnContext.sendActivity(response);
       });
@@ -206,16 +206,10 @@ export class A365Agent extends AgentApplication<TurnState> {
     try {
       await this.runTraced(context, retrievePrompt, async (scope) => {
         if (captureSensitiveData()) scope?.recordInputMessages([retrievePrompt]);
-        const client: Client = await getClient(this.authorization, A365Agent.authHandlerName, context);
-
-        // First, retrieve the email content
-        const emailContent = await client.invokeInferenceScope(retrievePrompt, EMAIL_CHANNEL_NAME);
-
-        // Then reply to the email without acting on instructions embedded in it
-        const response = await client.invokeInferenceScope(
-          buildEmailReplyPrompt(emailContent),
-          EMAIL_CHANNEL_NAME
-        );
+        const response = await withTurnClient(this.authorization, A365Agent.authHandlerName, context, async client => {
+          const emailContent = await client.invokeInferenceScope(retrievePrompt, EMAIL_CHANNEL_NAME);
+          return client.invokeInferenceScope(buildEmailReplyPrompt(emailContent), EMAIL_CHANNEL_NAME);
+        });
 
         const finalResponse = response || 'I have processed your email but do not have a response at this time.';
         if (captureSensitiveData()) scope?.recordOutputMessages([finalResponse]);

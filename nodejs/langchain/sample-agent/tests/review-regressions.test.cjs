@@ -247,6 +247,7 @@ test('tool turns export per-request model spans, private payloads, and recoverab
     const configuration = initialization.expression.arguments[0].getText(startup);
     const options = vm.runInNewContext(`(${configuration})`, {
       enableConsoleExporters: false, createObservabilityTokenResolver: () => () => '',
+      isObservabilityExportEnabled: () => false,
     });
     assert.equal(options.instrumentationOptions.langchain.enabled, false);
 
@@ -298,6 +299,7 @@ test('tool turns export per-request model spans, private payloads, and recoverab
               }, { name: 'lookup', description: 'Offline lookup', schema: z.object({ query: z.string() }) })],
             });
           }
+          async closeToolServers() {}
         },
       },
       './observability': helpers,
@@ -332,6 +334,7 @@ test('tool turns export per-request model spans, private payloads, and recoverab
       },
       sendActivity: async activity => { sent.push(activity); },
     };
+    const invoke = prompt => client.withTurnClient({}, 'agentic', turn, c => c.invokeInferenceScope(prompt));
     await new A365Agent().handleAgentMessageActivity(turn, {});
     await provider.forceFlush();
     assert.ok(sent.includes('Done'), 'the model and tool loop must complete');
@@ -354,8 +357,7 @@ test('tool turns export per-request model spans, private payloads, and recoverab
 
     exporter.reset();
     failTool = new Error('Offline MCP failure');
-    const recovered = await client.getClient({}, 'agentic', turn);
-    assert.equal(await recovered.invokeInferenceScope('Try a failing tool'), 'Done');
+    assert.equal(await invoke('Try a failing tool'), 'Done');
     await provider.forceFlush();
     const failedTools = exporter.getFinishedSpans().filter(span =>
       span.attributes['gen_ai.operation.name'] === 'execute_tool');
@@ -364,8 +366,7 @@ test('tool turns export per-request model spans, private payloads, and recoverab
 
     exporter.reset();
     failTool = 'string rejection';
-    const stringClient = await client.getClient({}, 'agentic', turn);
-    assert.equal(await stringClient.invokeInferenceScope('Recover from a string'), 'Done');
+    assert.equal(await invoke('Recover from a string'), 'Done');
     await provider.forceFlush();
     assert.equal(exporter.getFinishedSpans().find(span =>
       span.attributes['gen_ai.operation.name'] === 'execute_tool').status.code, 2);
@@ -373,8 +374,7 @@ test('tool turns export per-request model spans, private payloads, and recoverab
     exporter.reset();
     failTool = false;
     returnedError = true;
-    const returnedErrorClient = await client.getClient({}, 'agentic', turn);
-    assert.equal(await returnedErrorClient.invokeInferenceScope('Recover from an error message'), 'Done');
+    assert.equal(await invoke('Recover from an error message'), 'Done');
     await provider.forceFlush();
     assert.equal(exporter.getFinishedSpans().find(span =>
       span.attributes['gen_ai.operation.name'] === 'execute_tool').status.code, 2);
@@ -401,14 +401,13 @@ test('tool turns export per-request model spans, private payloads, and recoverab
 
     exporter.reset();
     process.env.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = 'true';
-    const captureClient = await client.getClient({}, 'agentic', turn);
-    await captureClient.invokeInferenceScope('Explicit payload capture');
+    await invoke('Explicit payload capture');
     await provider.forceFlush();
     assert.ok(JSON.stringify(exporter.getFinishedSpans().map(span => span.attributes)).includes(sentinel));
 
     exporter.reset();
     structuredContent = true;
-    await captureClient.invokeInferenceScope('Capture structured messages');
+    await invoke('Capture structured messages');
     await provider.forceFlush();
     const capturedChats = exporter.getFinishedSpans().filter(span =>
       span.attributes['gen_ai.operation.name']?.toLowerCase() === 'chat');
@@ -428,7 +427,7 @@ test('tool turns export per-request model spans, private payloads, and recoverab
     };
     const failure = new Error('Recoverable MCP failure');
     // Verify the same recovery path without telemetry identity.
-    await client.getClient({}, 'agentic', { activity: {} });
+    await client.withTurnClient({}, 'agentic', { activity: {} }, async () => {});
     const savedAgent = process.env.AGENT365_OBS_AGENT_ID;
     delete process.env.AGENT365_OBS_AGENT_ID;
     try {

@@ -9,7 +9,7 @@ import '@microsoft/agents-a365-notifications';
 import { AgentNotificationActivity, NotificationType, createEmailResponseActivity } from '@microsoft/agents-a365-notifications';
 
 // Observability Imports
-import { BaggageBuilder } from '@microsoft/agents-a365-observability';
+import { BaggageBuilder } from '@microsoft/opentelemetry';
 
 import { Client, getClient } from './client';
 

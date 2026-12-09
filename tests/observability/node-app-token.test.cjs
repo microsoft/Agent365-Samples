@@ -12,7 +12,6 @@ const vm = require('node:vm');
 const root = path.resolve(__dirname, '../..');
 const ts = require(path.join(root, 'nodejs/openai/sample-agent/node_modules/typescript'));
 const samples = ['openai', 'claude', 'langchain', 'copilot-studio', 'devin', 'perplexity', 'vercel-sdk'];
-const managerSamples = new Set(['openai', 'copilot-studio', 'devin', 'perplexity', 'vercel-sdk']);
 const file = sample => path.join(root, `nodejs/${sample}/sample-agent/src/observability-token-service.ts`);
 const canonical = fs.readFileSync(file('openai'), 'utf8');
 function load(sample) {
@@ -76,7 +75,7 @@ test('OpenAI application and A365 extensions resolve the same Agents runtime', (
   const agentsPath = appRequire.resolve('@openai/agents');
   const corePath = Module.createRequire(agentsPath).resolve('@openai/agents-core');
   for (const extension of [
-    '@microsoft/agents-a365-observability-extensions-openai',
+    '@microsoft/opentelemetry',
     '@microsoft/agents-a365-tooling-extensions-openai',
   ]) {
     const extensionRequire = Module.createRequire(appRequire.resolve(extension));
@@ -86,28 +85,37 @@ test('OpenAI application and A365 extensions resolve the same Agents runtime', (
 });
 
 test('OpenAI instrumentation observes both agent invocation and inference', () => {
-  // Fixture loads @opentelemetry/api, sdk-trace-base and context-async-hooks
-  // as transitive dependencies of @microsoft/agents-a365-observability. If the
-  // observability SDK drops those, the fixture must move to a package with
-  // direct dependencies. Timeout is generous to tolerate cold-cache package
-  // resolution across seven sample node_modules trees.
   execFileSync(process.execPath, [path.join(__dirname, 'fixtures/openai-tracing-smoke.cjs')], {
     cwd: root, timeout: 120_000, stdio: 'pipe',
   });
 });
 
+for (const directory of [
+  ...['openai', 'copilot-studio', 'devin', 'perplexity', 'vercel-sdk'].map(s => `nodejs/${s}/sample-agent`),
+  'scenarios/chief-of-staff',
+]) {
+  test(`${directory}: disabled export cannot send telemetry to ambient endpoints`, () => {
+    const output = execFileSync(process.execPath, [
+      path.join(__dirname, 'fixtures/local-export-smoke.cjs'), directory,
+    ], { cwd: __dirname, encoding: 'utf8', timeout: 60_000 });
+    assert.match(output, /local-only-regression-span/, 'span should reach the local console exporter');
+  });
+}
+
 for (const sample of samples) {
-  test(`${sample}: package family supports the S2S /otlp route`, () => {
-    if (!managerSamples.has(sample)) return;
-    const packageJson = JSON.parse(fs.readFileSync(
-      path.join(root, `nodejs/${sample}/sample-agent/package.json`),
-      'utf8',
-    ));
-    assert.equal(packageJson.dependencies['@microsoft/agents-a365-observability'], '2.0.0');
-    for (const [name, version] of Object.entries(packageJson.dependencies)) {
-      if (name.startsWith('@microsoft/agents-a365-')) {
-        assert.equal(version, '2.0.0', `${sample}: ${name} must stay on the same 2.0.0 family`);
-      }
+  test(`${sample}: exporter remains opt-in without requiring OBS credentials for local runs`, () => {
+    const { isObservabilityExportEnabled, createObservabilityTokenResolver } = load(sample);
+    for (const value of [undefined, '', 'false', '0', 'unrecognized']) {
+      const environment = { ENABLE_A365_OBSERVABILITY_EXPORTER: value };
+      assert.equal(isObservabilityExportEnabled(environment), false);
+      assert.doesNotThrow(() => createObservabilityTokenResolver(environment));
+    }
+    for (const value of ['true', '1', 'yes', 'on']) {
+      assert.equal(isObservabilityExportEnabled({ ENABLE_A365_OBSERVABILITY_EXPORTER: value }), true);
+      assert.throws(() => isObservabilityExportEnabled({
+        ENABLE_A365_OBSERVABILITY_EXPORTER: 'true',
+        ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT: value,
+      }), /PER_REQUEST_EXPORT/);
     }
   });
   test(`${sample}: standalone helper copies stay identical`, () => {
@@ -126,6 +134,11 @@ for (const sample of samples) {
     if (fs.existsSync(clientFile)) {
       assert.equal(fs.readFileSync(clientFile, 'utf8').includes('ObservabilityManager.configure'), false);
     }
+  });
+  test(`${sample}: exporter scope overrides cannot request workload tokens`, async () => {
+    const { service, calls } = fixture(sample);
+    await assert.rejects(service.resolve(config.agentId, config.tenantId, ['https://graph.microsoft.com/.default']), /OBS application scope/);
+    assert.equal(calls.length, 0);
   });
   for (const scenario of ['AI Teammate', 'human OBO']) {
     test(`${sample}: ${scenario} OBS uses app-only FMI, not business OBO`, async () => {
@@ -375,39 +388,9 @@ for (const sample of ['openai', 'claude', 'langchain', 'copilot-studio']) {
   }
 }
 
-for (const sample of managerSamples) {
-  test(`${sample}: per-request mode cannot bypass the app-only resolver`, () => {
-    const directory = path.join(root, `nodejs/${sample}/sample-agent`);
-    const text = fs.readFileSync(path.join(directory, 'src/otel.ts'), 'utf8');
-    const runtime = require(path.join(directory, 'node_modules/@microsoft/agents-a365-runtime'));
-    let started = false;
-    const context = {
-      exports: {}, process: { env: { ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT: 'true' } },
-      require: name => {
-        if (name === 'dotenv') return { configDotenv() {} };
-        if (name === '@microsoft/agents-a365-runtime') return runtime;
-        if (name === './observability-token-service') return {
-          createObservabilityTokenResolver() { started = true; throw new Error('must not acquire'); },
-        };
-        if (name === '@microsoft/agents-a365-observability') return {
-          ObservabilityManager: { configure() { started = true; throw new Error('must not initialize'); } },
-        };
-        if (name === '@microsoft/agents-a365-observability-extensions-openai') return {};
-        throw new Error(`Unexpected import ${name}`);
-      },
-    };
-    const compiled = ts.transpileModule(text, {
-      compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS },
-    });
-    assert.throws(() => vm.runInNewContext(compiled.outputText, context), /PER_REQUEST_EXPORT/);
-    assert.equal(started, false);
-  });
-}
-
 for (const sample of [...samples, 'autonomous/github-trending']) {
   test(`${sample}: its supported published exporter targets S2S with app-only auth`, async () => {
     const autonomous = sample.startsWith('autonomous/');
-    const manager = managerSamples.has(sample);
     const directory = autonomous ? `nodejs/${sample}` : `nodejs/${sample}/sample-agent`;
     const entry = autonomous || sample === 'langchain' ? 'index' : 'otel';
     const name = path.join(root, directory, `src/${entry}.ts`);
@@ -417,10 +400,6 @@ for (const sample of [...samples, 'autonomous/github-trending']) {
     function visit(node) {
       if (!autonomous && ts.isCallExpression(node)
         && node.expression.getText(tree) === 'useMicrosoftOpenTelemetry') {
-        expression = node.arguments[0].getText(tree);
-      }
-      if (manager && ts.isCallExpression(node)
-        && node.expression.getText(tree) === 'ObservabilityManager.configure') {
         expression = node.arguments[0].getText(tree);
       }
       if (autonomous && ts.isNewExpression(node)
@@ -433,38 +412,30 @@ for (const sample of [...samples, 'autonomous/github-trending']) {
     assert.ok(expression, 'must configure an explicit S2S exporter');
     const { service } = fixture('openai');
     const context = {
-      module: { exports: {} }, process: { env: { ENABLE_A365_OBSERVABILITY_EXPORTER: 'true' } },
+      module: { exports: {} }, process: { env: { ENABLE_A365_OBSERVABILITY_EXPORTER: 'true', CLUSTER_CATEGORY: 'prod' } },
+      resourceFromAttributes: attributes => ({ attributes }),
+      isObservabilityExportEnabled: () => true,
       enableConsoleExporters: false, createObservabilityTokenResolver: () => service.resolve,
       tokenResolver: () => token(),
     };
     const compiled = ts.transpileModule(`module.exports = (${expression});`, {
       compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.CommonJS },
     });
-    let options;
-    let Agent365Exporter;
-    let tenantAttribute = 'microsoft.tenant.id';
-    if (manager) {
-      const packageRoot = path.join(root, directory, 'node_modules/@microsoft/agents-a365-observability');
-      context.Agent365ExporterOptions = require(packageRoot).Agent365ExporterOptions;
-      context.ClusterCategory = require(path.join(root, directory, 'node_modules/@microsoft/agents-a365-runtime')).ClusterCategory;
-      tenantAttribute = require(path.join(packageRoot, 'dist/cjs/tracing/constants.js')).OpenTelemetryConstants.TENANT_ID_KEY;
-      vm.runInNewContext(compiled.outputText, context);
-      options = {};
-      const builder = {
-        withService() { return this; },
-        withExporterOptions(value) { Object.assign(options, value); return this; },
-        withTokenResolver(value) { options.tokenResolver = value; return this; },
-        withClusterCategory(value) { options.clusterCategory = value; return this; },
-      };
-      context.module.exports(builder);
-      Agent365Exporter = require(path.join(packageRoot, 'dist/cjs/tracing/exporter/Agent365Exporter.js')).Agent365Exporter;
-    } else {
-      vm.runInNewContext(compiled.outputText, context);
-      options = autonomous ? context.module.exports : context.module.exports.a365;
-      Agent365Exporter = require(path.join(root, directory, 'node_modules/@microsoft/opentelemetry')).Agent365Exporter;
-    }
+    vm.runInNewContext(compiled.outputText, context);
+    const options = autonomous ? context.module.exports : context.module.exports.a365;
+    const { Agent365Exporter } = require(path.join(root, directory, 'node_modules/@microsoft/opentelemetry'));
     assert.equal(options.useS2SEndpoint, true);
-    if (!autonomous && !manager) assert.equal(options.enabled, true);
+    if (!autonomous) {
+      assert.equal(options.enabled, true);
+      assert.equal(options.enableObservabilityExporter, true);
+      context.isObservabilityExportEnabled = () => false;
+      vm.runInNewContext(compiled.outputText, context);
+      assert.equal(context.module.exports.a365.enableObservabilityExporter, false);
+    }
+    if (sample === 'copilot-studio' || sample === 'openai') {
+      assert.equal(options.maxQueueSize, 10);
+      assert.equal(options.maxExportBatchSize, 10);
+    }
     if (sample === 'langchain') {
       assert.equal(options.durableDelivery.enabled, false, 'old stored route choices must not replay');
     }
@@ -489,7 +460,7 @@ for (const sample of [...samples, 'autonomous/github-trending']) {
         duration: [1, 0], status: { code: 0 }, ended: true, events: [], links: [],
         attributes: {
           'gen_ai.operation.name': 'invoke_agent', 'gen_ai.agent.id': config.agentId,
-          [tenantAttribute]: config.tenantId, 'user.id': 'preserved-caller',
+          'microsoft.tenant.id': config.tenantId, 'user.id': 'preserved-caller',
         },
         resource: { attributes: { 'service.name': 'public-otlp-regression' } },
         instrumentationScope: { name: 'offline' },

@@ -18,7 +18,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: ['18', '20']
+        node-version: ['22', '24']
 
     steps:
     - name: Checkout repository
@@ -35,5 +35,11 @@ jobs:
     - name: Build
       run: npm run build
 
-    - name: Test
+    - name: Test endpoint routing and trace behavior
       run: npm test
+
+    - name: Verify turn-scoped MCP cleanup
+      run: node --test tests/turn-client.test.cjs
+
+    - name: Check dev compiler startup
+      run: npm exec -- ts-node -e "const ready = (value:string) => value; console.log(ready('dev compiler ready'))"

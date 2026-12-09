@@ -12,8 +12,8 @@ import {
   InferenceOperationType,
   AgentDetails,
   InferenceDetails,
-  Request
-} from '@microsoft/agents-a365-observability';
+  A365Request
+} from '@microsoft/opentelemetry';
 
 const modelName = 'claude-sonnet-4-20250514';
 
@@ -96,7 +96,7 @@ class VercelAiClient implements Client {
       providerName: 'anthropic',
     };
 
-    const request: Request = {
+    const request: A365Request = {
       conversationId: this.turnContext?.activity.conversation?.id,
     };
 

@@ -5,6 +5,7 @@
 
 import ast
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,14 +15,11 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExportResult
 from opentelemetry.trace import SpanContext, TraceFlags
 
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter import (
+from microsoft.opentelemetry.a365.core.exporters.agent365_exporter import (
     _Agent365Exporter,
 )
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import (
-    Agent365ExporterOptions,
-)
 
-from test_s2s_configuration import configure_call, source
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("scenario", ["ai-teammate", "obo"])
@@ -38,14 +36,19 @@ def test_interactive_export_has_no_legacy_route_fallback(monkeypatch, scenario, 
         resolver_calls.append((agent, tenant))
         return token
 
-    # Evaluate the actual sample's options expression, without importing its agent.
-    path = "python/openai/sample-agent/agent.py"
-    call = configure_call(ast.parse(source(path)), "legacy")
-    expression = next(kw.value for kw in call.keywords if kw.arg == "exporter_options")
-    options = eval(compile(ast.Expression(expression), path, "eval"), {
-        "Agent365ExporterOptions": Agent365ExporterOptions,
-        "self": SimpleNamespace(token_resolver=token_resolver),
-    })
+    # Exercise the route and callback selected by the actual sample bootstrap.
+    path = ROOT / "python/openai/sample-agent/agent.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    call = next(n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name) and n.func.id == "use_microsoft_opentelemetry")
+    options = {
+        kw.arg: eval(compile(ast.Expression(kw.value), str(path), "eval"), {
+            "self": SimpleNamespace(token_resolver=token_resolver),
+        })
+        for kw in call.keywords if kw.arg in {
+            "a365_use_s2s_endpoint", "a365_token_resolver", "a365_exporter_disable_offline_storage",
+        }
+    }
 
     def send(session, method, url, **kwargs):
         assert method.lower() == "post"
@@ -56,16 +59,12 @@ def test_interactive_export_has_no_legacy_route_fallback(monkeypatch, scenario, 
         return response
 
     monkeypatch.setattr(requests.Session, "request", send)
-    monkeypatch.setattr(
-        "microsoft_agents_a365.observability.core.exporters.agent365_exporter.time.sleep",
-        lambda _: None,
-    )
     monkeypatch.delenv("A365_OBSERVABILITY_DOMAIN_OVERRIDE", raising=False)
     monkeypatch.setenv("A365_USE_S2S_ENDPOINT", "false")
     exporter = _Agent365Exporter(
-        token_resolver=options.token_resolver,
-        cluster_category=options.cluster_category,
-        use_s2s_endpoint=options.use_s2s_endpoint,
+        token_resolver=options["a365_token_resolver"],
+        use_s2s_endpoint=options["a365_use_s2s_endpoint"],
+        enable_durable_delivery=not options["a365_exporter_disable_offline_storage"],
     )
     attributes = {
         "gen_ai.operation.name": "invoke_agent",
@@ -90,7 +89,7 @@ def test_interactive_export_has_no_legacy_route_fallback(monkeypatch, scenario, 
 
     assert result == (SpanExportResult.SUCCESS if status == 202 else SpanExportResult.FAILURE)
     assert resolver_calls == [(agent_id, tenant_id)]
-    assert len(requests_sent) == (4 if status == 500 else 1)
+    assert len(requests_sent) == 1
     for url, headers, payload in requests_sent:
         assert url == (
             "https://agent365.svc.cloud.microsoft/observabilityService"
