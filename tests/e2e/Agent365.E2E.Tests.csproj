@@ -26,7 +26,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\dotnet\w365-computer-use\sample-agent\ComputerUse\W365SessionOptions.cs" Link="W365SessionOptions.cs" />
     <Compile Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenProvider.cs" Link="ObservabilityAppTokenProvider.cs" />
     <Compile Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenFactory.cs" Link="ObservabilityAppTokenFactory.cs" />
     <None Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenProvider.cs" Link="ObservabilityFixtures\AgentFrameworkObservabilityAppTokenProvider.cs" CopyToOutputDirectory="PreserveNewest" />
