@@ -60,7 +60,7 @@ retain this mapping across restarts or multiple hosting instances.
 
 ## Prerequisites
 
-- [.NET 8.0 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) or later
+- [.NET 10.0 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later
 - Microsoft Agent 365 SDK
 - Access to **Microsoft Copilot Studio** (Frontier preview program)
 - A published Copilot Studio agent with Web channel enabled
