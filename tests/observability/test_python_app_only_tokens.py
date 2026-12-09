@@ -18,11 +18,8 @@ from urllib.request import OpenerDirector
 
 import pytest
 import requests
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter import (
+from microsoft.opentelemetry.a365.core.exporters.agent365_exporter import (
     _Agent365Exporter,
-)
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import (
-    Agent365ExporterOptions,
 )
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan
@@ -41,15 +38,15 @@ SAMPLES = (
     "observability-with-langgraph",
 )
 BOOTSTRAPS = (
-    ("openai/sample-agent/agent.py", "configure"),
-    ("claude/sample-agent/observability_config.py", "configure"),
-    ("crewai/sample_agent/host_agent_server.py", "configure_observability"),
-    ("crewai/sample_agent/start_with_generic_host.py", "configure_observability"),
-    ("google-adk/sample-agent/main.py", "configure"),
-    ("agent-framework/sample-agent/host_agent_server.py", "use_microsoft_opentelemetry"),
-    ("observability-with-otlp/main.py", "configure"),
-    ("observability-with-azure-monitor/main.py", "configure"),
-    ("observability-with-langgraph/main.py", "configure"),
+    "openai/sample-agent/agent.py",
+    "claude/sample-agent/observability_config.py",
+    "crewai/sample_agent/host_agent_server.py",
+    "crewai/sample_agent/start_with_generic_host.py",
+    "google-adk/sample-agent/main.py",
+    "agent-framework/sample-agent/host_agent_server.py",
+    "observability-with-otlp/main.py",
+    "observability-with-azure-monitor/main.py",
+    "observability-with-langgraph/main.py",
 )
 TENANT = "11111111-1111-1111-1111-111111111111"
 AGENT = "22222222-2222-2222-2222-222222222222"
@@ -447,7 +444,7 @@ def test_disabled_export_does_not_require_credentials(service):
     assert service.create_observability_token_resolver() is None
 
 
-@pytest.mark.parametrize("enabled", ["true", "TRUE", "1", "yes", "on"])
+@pytest.mark.parametrize("enabled", ["true", "TRUE", "1", "yes", "on", " true "])
 def test_all_sdk_enablement_values_fail_clearly_without_config(service, monkeypatch, enabled):
     monkeypatch.setenv("ENABLE_A365_OBSERVABILITY_EXPORTER", enabled)
     with pytest.raises(service.ObservabilityConfigurationError):
@@ -470,36 +467,31 @@ def test_redirects_cannot_forward_blueprint_credentials(service):
     ) is None
 
 
-@pytest.mark.parametrize("path,configure_name", BOOTSTRAPS)
-def test_bootstrap_uses_factory_and_preserves_s2s_options(path, configure_name):
+@pytest.mark.parametrize("path", BOOTSTRAPS)
+def test_bootstrap_uses_factory_and_preserves_s2s_options(path):
     tree = ast.parse((ROOT / "python" / path).read_text(encoding="utf-8"))
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Name)]
     factory = next(node for node in calls if node.func.id == "create_observability_token_resolver")
-    configure = next(node for node in calls if node.func.id == configure_name)
+    configure = next(node for node in calls if node.func.id == "use_microsoft_opentelemetry")
     assert factory.lineno < configure.lineno
     for node in ast.walk(tree):
         if isinstance(node, ast.Try):
             assert factory not in list(ast.walk(ast.Module(body=node.body, type_ignores=[])))
-    if configure_name == "use_microsoft_opentelemetry":
-        keywords = {item.arg: item.value for item in configure.keywords}
-        assert ast.literal_eval(keywords["a365_use_s2s_endpoint"]) is True
-        assert factory.keywords == []
-        assert isinstance(keywords["a365_token_resolver"], ast.Name)
-    else:
-        options = next(item.value for item in configure.keywords if item.arg == "exporter_options")
-        marker = object()
-        actual = eval(compile(ast.Expression(options), path, "eval"), {
-            "Agent365ExporterOptions": Agent365ExporterOptions, "os": os,
-            "token_resolver": marker, "self": SimpleNamespace(token_resolver=marker),
-        })
-        assert actual.use_s2s_endpoint is True
-        assert actual.token_resolver is marker
+    keywords = {item.arg: item.value for item in configure.keywords}
+    assert ast.literal_eval(keywords["a365_use_s2s_endpoint"]) is True
+    assert ast.literal_eval(keywords["a365_exporter_disable_offline_storage"]) is True
+    assert factory.keywords == []
+    marker = object()
+    value = eval(compile(ast.Expression(keywords["a365_token_resolver"]), path, "eval"), {
+        "token_resolver": marker, "self": SimpleNamespace(token_resolver=marker),
+    })
+    assert value is marker
 
 
-@pytest.mark.parametrize("path,configure_name", BOOTSTRAPS)
+@pytest.mark.parametrize("path", BOOTSTRAPS)
 def test_actual_bootstrap_factory_assignment_rejects_missing_config(
-    service, monkeypatch, path, configure_name,
+    service, monkeypatch, path,
 ):
     monkeypatch.setenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "true")
     tree = ast.parse((ROOT / "python" / path).read_text(encoding="utf-8"))
@@ -537,6 +529,7 @@ def test_real_s2s_export_uses_app_token_preserves_user_baggage(
     monkeypatch.setenv("A365_USE_S2S_ENDPOINT", "false")
     exporter = _Agent365Exporter(
         token_resolver=resolver(service), cluster_category="prod", use_s2s_endpoint=True,
+        enable_durable_delivery=False,
     )
     attributes = {
         "gen_ai.operation.name": "invoke_agent",
@@ -592,6 +585,7 @@ def test_export_failure_does_not_upload_or_fall_back(service, monkeypatch, failu
     monkeypatch.setattr(requests.Session, "request", lambda *args, **kwargs: uploads.append(args))
     exporter = _Agent365Exporter(
         token_resolver=resolver(service), cluster_category="prod", use_s2s_endpoint=True,
+        enable_durable_delivery=False,
     )
     span = ReadableSpan(
         name="invoke_agent offline",
@@ -619,10 +613,10 @@ def test_export_failure_does_not_upload_or_fall_back(service, monkeypatch, failu
 def test_standalone_demo_core_imports_support_required_sdk(sample):
     tree = ast.parse((ROOT / "python" / sample / "main.py").read_text(encoding="utf-8"))
     imports = [node for node in tree.body if isinstance(node, ast.ImportFrom)
-               and node.module.startswith("microsoft_agents_a365.observability.core")]
+               and node.module.startswith("microsoft.opentelemetry")]
     namespace = {}
     exec(compile(ast.Module(body=imports, type_ignores=[]), sample, "exec"), namespace)
-    assert namespace["configure"]
+    assert namespace["use_microsoft_opentelemetry"]
 
 
 @pytest.mark.parametrize("sample", SAMPLES)

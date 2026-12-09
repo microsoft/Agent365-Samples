@@ -9,8 +9,8 @@ configDotenv();
 // Initialize Microsoft OpenTelemetry distro for observability.
 // Must be called before importing other modules so instrumentations can patch libraries.
 // See: https://github.com/microsoft/opentelemetry-distro-javascript
-import { useMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
-import { createObservabilityTokenResolver } from './observability-token-service';
+import { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
 
 // Console exporters are useful for local development but noisy and potentially
 // sensitive (gen-ai content) in production. Enable only outside production.
@@ -21,7 +21,7 @@ useMicrosoftOpenTelemetry({
   a365: {
     enabled: true,
     useS2SEndpoint: true,
-    // Published 1.4.0 can replay stored legacy route choices; keep replay disabled.
+    enableObservabilityExporter: isObservabilityExportEnabled(),
     durableDelivery: { enabled: false },
     tokenResolver: createObservabilityTokenResolver(),
   },
@@ -61,12 +61,21 @@ server.post('/api/messages', (req: Request, res: Response) => {
 
 const port = Number(process.env.PORT) || 3978
 const host = isProduction ? '0.0.0.0' : '127.0.0.1';
-server.listen(port, host, async () => {
+const listener = server.listen(port, host, async () => {
   console.log(`\nServer listening on http://${host}:${port} for appId ${authConfig.clientId} debug ${process.env.DEBUG}`)
 }).on('error', async (err: unknown) => {
   console.error(err);
   process.exit(1);
 }).on('close', async () => {
   console.log('Server closed');
-  process.exit(0);
+  try {
+    await shutdownMicrosoftOpenTelemetry();
+    process.exit(0);
+  } catch (error) {
+    console.error('Telemetry shutdown failed:', error);
+    process.exit(1);
+  }
 });
+
+process.once('SIGINT', () => listener.close());
+process.once('SIGTERM', () => listener.close());

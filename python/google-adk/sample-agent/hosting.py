@@ -78,7 +78,6 @@ class MyAgent(AgentApplication):
                     connection_manager= connection_manager
                 ),
             ),
-            connection_manager= connection_manager,
             authorization= Authorization(
                 storage,
                 connection_manager,
@@ -218,11 +217,8 @@ class MyAgent(AgentApplication):
 
             response = await self.agent.invoke_agent_with_scope(message, self.auth, self.auth_handler_name, context)
 
-        response_activity = Activity(type=ActivityTypes.message, text=response)
-        if not response_activity.entities:
-            response_activity.entities = []
-
-        response_activity.entities.append(EmailResponse.create_email_response_activity(response))
+        response_activity = EmailResponse.create_email_response_activity(response)
+        response_activity.text = response
         await context.send_activity(response_activity)
 
     async def word_comment_notification_handler(self, context: TurnContext, notification_activity: AgentNotificationActivity):

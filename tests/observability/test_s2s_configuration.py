@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import tomllib
+import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from datetime import timedelta
 
@@ -19,28 +20,30 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PYTHON_CONFIGS = {
-    "python/agent-framework/sample-agent/host_agent_server.py": "distro",
-    "python/autonomous/github-trending/main.py": "distro",
-    "python/claude/sample-agent/observability_config.py": "legacy",
-    "python/crewai/sample_agent/host_agent_server.py": "legacy",
-    "python/crewai/sample_agent/start_with_generic_host.py": "legacy",
-    "python/google-adk/sample-agent/main.py": "legacy",
-    "python/observability-with-azure-monitor/main.py": "legacy",
-    "python/observability-with-langgraph/main.py": "legacy",
-    "python/observability-with-otlp/main.py": "legacy",
-    "python/openai/sample-agent/agent.py": "legacy",
-}
+PYTHON_CONFIGS = (
+    "python/agent-framework/sample-agent/host_agent_server.py",
+    "python/autonomous/github-trending/main.py",
+    "python/claude/sample-agent/observability_config.py",
+    "python/crewai/sample_agent/host_agent_server.py",
+    "python/crewai/sample_agent/start_with_generic_host.py",
+    "python/google-adk/sample-agent/main.py",
+    "python/observability-with-azure-monitor/main.py",
+    "python/observability-with-langgraph/main.py",
+    "python/observability-with-otlp/main.py",
+    "python/openai/sample-agent/agent.py",
+)
 NODE_CONFIGS = {
     "nodejs/claude/sample-agent/src/otel.ts": "distro",
     "nodejs/google-adk/sample-agent/instrumentation.ts": "distro",
     "nodejs/langchain/sample-agent/src/index.ts": "distro",
     "nodejs/autonomous/github-trending/src/index.ts": "exporter",
-    "nodejs/openai/sample-agent/src/otel.ts": "manager",
-    "nodejs/copilot-studio/sample-agent/src/otel.ts": "manager",
-    "nodejs/devin/sample-agent/src/otel.ts": "manager",
-    "nodejs/perplexity/sample-agent/src/otel.ts": "manager",
-    "nodejs/vercel-sdk/sample-agent/src/otel.ts": "manager",
+    "nodejs/openai/sample-agent/src/otel.ts": "distro",
+    "nodejs/copilot-studio/sample-agent/src/otel.ts": "distro",
+    "nodejs/devin/sample-agent/src/otel.ts": "distro",
+    "nodejs/perplexity/sample-agent/src/otel.ts": "distro",
+    "nodejs/vercel-sdk/sample-agent/src/otel.ts": "distro",
+    "scenarios/career-coach/src/telemetry.ts": "distro",
+    "scenarios/chief-of-staff/src/otel.ts": "distro",
 }
 DOTNET_CONFIGS = {
     "dotnet/agent-framework/sample-agent/Program.cs": ["o.Agent365.Exporter"],
@@ -55,84 +58,46 @@ def source(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 
-def configure_call(tree, kind):
-    names = {"use_microsoft_opentelemetry"} if kind == "distro" else {
-        "configure", "configure_observability",
-    }
+@pytest.mark.parametrize("path", PYTHON_CONFIGS)
+def test_python_s2s_is_literal_and_preserves_resolver(path):
+    tree = ast.parse(source(path), filename=path)
     calls = [
         node for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
-        and node.func.id in names
+        and node.func.id == "use_microsoft_opentelemetry"
     ]
     assert len(calls) == 1
-    return calls[0]
-
-
-@pytest.mark.parametrize("path,kind", PYTHON_CONFIGS.items())
-def test_python_s2s_is_literal_and_preserves_resolver(path, kind):
-    tree = ast.parse(source(path), filename=path)
-    call = configure_call(tree, kind)
-    keywords = {kw.arg: kw.value for kw in call.keywords}
-    if kind == "distro":
-        flag = keywords["a365_use_s2s_endpoint"]
-        assert isinstance(flag, ast.Constant) and flag.value is True
-        assert "a365_token_resolver" in keywords
-        return
-
-    options = keywords["exporter_options"]
-    assert isinstance(options, ast.Call)
-    assert isinstance(options.func, ast.Name)
-    assert options.func.id == "Agent365ExporterOptions"
+    keywords = {kw.arg: kw.value for kw in calls[0].keywords}
+    assert ast.literal_eval(keywords["a365_use_s2s_endpoint"]) is True
     assert any(
-        isinstance(node, ast.ImportFrom)
-        and node.module == (
-            "microsoft_agents_a365.observability.core.exporters.agent365_exporter_options"
-        )
-        and any(alias.name == "Agent365ExporterOptions" for alias in node.names)
+        isinstance(node, ast.ImportFrom) and node.module == "microsoft.opentelemetry"
+        and any(alias.name == "use_microsoft_opentelemetry" for alias in node.names)
         for node in ast.walk(tree)
-    ), "Exporter options must be imported, not merely referenced"
-
-    values = {kw.arg: kw.value for kw in options.keywords}
-    flag = values["use_s2s_endpoint"]
-    assert isinstance(flag, ast.Constant) and flag.value is True
-    # An explicit options object bypasses configure's token/cluster defaults.
-    assert "token_resolver" not in keywords
-    assert "cluster_category" not in keywords
+    )
     resolver = lambda agent_id, tenant_id: f"token:{agent_id}:{tenant_id}"
     namespace = {
-        "Agent365ExporterOptions": SimpleNamespace,
         "self": SimpleNamespace(token_resolver=resolver),
         "token_resolver": resolver,
-        "_stub_token_resolver": resolver,
+        "_resolve_observability_token": resolver,
         "os": os,
     }
-    result = eval(compile(ast.Expression(options), path, "eval"), namespace)
-    assert result.use_s2s_endpoint is True
-    if "google-adk" not in path:
-        assert result.token_resolver is resolver
-        assert result.token_resolver("agent", "tenant") == "token:agent:tenant"
+    assert eval(compile(ast.Expression(keywords["a365_token_resolver"]), path, "eval"), namespace) is resolver
     if "crewai" in path:
-        assert result.cluster_category == os.getenv("PYTHON_ENVIRONMENT", "development")
+        cluster = eval(compile(ast.Expression(keywords["a365_cluster_category"]), path, "eval"), namespace)
+        assert cluster == os.getenv("PYTHON_ENVIRONMENT", "development")
 
 
 @pytest.mark.parametrize("path,kind", NODE_CONFIGS.items())
 def test_node_s2s_is_explicit_in_exporter_configuration(path, kind):
     text = source(path)
     code = re.sub(r"(?m)^\s*//.*$", "", text)
-    assert kind in {"distro", "exporter", "manager"}
-    if kind == "manager":
-        match = re.search(r"(\w+)\.useS2SEndpoint\s*=\s*true;", code)
-        assert match
-        assert f".withExporterOptions({match.group(1)})" in code
-        assert ".withTokenResolver(createObservabilityTokenResolver())" in code
-        assert "ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT" in code
-    elif kind == "distro":
+    if kind == "distro":
         # Match the closing indentation so nested delivery options do not hide the resolver.
         config = re.search(r"(?ms)^([ \t]*)a365:\s*\{(.*?)^\1\}", code)
         assert config
         assert re.search(r"\buseS2SEndpoint:\s*true\b", config.group(2))
-        assert re.search(r"\btokenResolver\s*[:,]", config.group(2))
+        assert re.search(r"\btokenResolver:\s*(?:createObservabilityTokenResolver\(|createAppTokenResolver\(|appTokenResolver\b)", config.group(2))
     else:
         assert re.search(r"new Agent365Exporter\(\{[^}]*useS2SEndpoint:\s*true\b", code)
     assert not re.search(r"useS2SEndpoint\s*[:=]\s*false\b", text)
@@ -162,7 +127,7 @@ def test_salesforce_metadata_cannot_select_legacy_route():
 def test_all_observability_initializers_are_covered():
     # Audit repository samples, not untracked personal copies or generated dependencies.
     tracked_paths = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "python", "nodejs"], cwd=ROOT,
+        ["git", "ls-files", "-z", "--", "python", "nodejs", "scenarios"], cwd=ROOT,
     ).decode("utf-8").split("\0")
     python_paths = set()
     for relative in tracked_paths:
@@ -181,7 +146,7 @@ def test_all_observability_initializers_are_covered():
 
     node_paths = set()
     for relative in tracked_paths:
-        if not relative.startswith("nodejs/") or not relative.endswith(".ts"):
+        if not relative.startswith(("nodejs/", "scenarios/")) or not relative.endswith(".ts"):
             continue
         if any(part in {"node_modules", "dist", "build"} for part in Path(relative).parts):
             continue
@@ -191,37 +156,51 @@ def test_all_observability_initializers_are_covered():
     assert node_paths == set(NODE_CONFIGS)
 
 
-@pytest.mark.parametrize("name", ["openai", "copilot-studio", "devin", "perplexity", "vercel-sdk"])
-def test_node_manager_samples_use_sdk_with_otlp_route(name):
-    package = json.loads(source(f"nodejs/{name}/sample-agent/package.json"))
-    assert package["dependencies"]["@microsoft/agents-a365-observability"] == "2.0.0"
-    assert "@microsoft/opentelemetry" not in package["dependencies"]
-    for dependency, version in package["dependencies"].items():
-        if dependency.startswith("@microsoft/agents-a365-"):
-            assert version == "2.0.0"
-    if name in {"copilot-studio", "vercel-sdk"}:
-        assert "@microsoft/agents-a365-observability-hosting" not in package["dependencies"]
+def test_sample_manifests_use_only_stable_v3_agent365_packages():
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "**/*.csproj", "**/package.json", "**/pyproject.toml"],
+        cwd=ROOT,
+    ).decode().split("\0")
+    checked = set()
+    errors = []
+    for path in filter(None, paths):
+        if path.endswith(".csproj"):
+            pin = r"\[3\.\d+\.\d+\]"
+            packages = [
+                (ref.get("Include", ""), ref.get("Version", ""))
+                for ref in ET.fromstring(source(path)).iter("PackageReference")
+                if ref.get("Include", "").lower().startswith("microsoft.agents.a365.")
+            ]
+        elif path.endswith("package.json"):
+            pin = r"3\.\d+\.\d+"
+            manifest = json.loads(source(path))
+            packages = [
+                (name, version)
+                for group in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+                for name, version in manifest.get(group, {}).items()
+                if name.startswith("@microsoft/agents-a365-")
+            ]
+        else:
+            pin = r"==\s*3\.\d+\.\d+"
+            project = tomllib.loads(source(path))["project"]
+            requirements = [*project.get("dependencies", [])]
+            for group in project.get("optional-dependencies", {}).values():
+                requirements.extend(group)
+            packages = []
+            for requirement in requirements:
+                match = re.match(r"(microsoft[-_.]agents[-_.]a365[-_.][\w.-]+)(.*)", requirement, re.I)
+                if match:
+                    packages.append((match[1], match[2].strip()))
+        for name, version in packages:
+            checked.add(Path(path).suffix)
+            if re.search(r"a365[-_.]observability", name, re.I) or not re.fullmatch(pin, version):
+                errors.append(f"{path}: {name} {version}")
+    assert checked == {".csproj", ".json", ".toml"}
+    assert not errors, "Expected maintained Agent 365 packages pinned to stable v3:\n" + "\n".join(errors)
 
 
 def test_published_distro_does_not_replay_legacy_route_choices():
-    package = json.loads(source("nodejs/langchain/sample-agent/package.json"))
-    assert package["dependencies"]["@microsoft/opentelemetry"] == "^1.4.0"
     assert "durableDelivery: { enabled: false }" in source("nodejs/langchain/sample-agent/src/index.ts")
-
-
-@pytest.mark.parametrize("sample", [
-    "claude/sample-agent", "crewai/sample_agent", "google-adk/sample-agent",
-    "openai/sample-agent", "observability-with-azure-monitor",
-    "observability-with-langgraph", "observability-with-otlp",
-])
-def test_legacy_python_minimum_supports_exporter_options(sample):
-    project = tomllib.loads(source(f"python/{sample}/pyproject.toml"))
-    requirement = next(
-        dependency.replace("_", "-").replace(" ", "")
-        for dependency in project["project"]["dependencies"]
-        if dependency.replace("_", "-").startswith("microsoft-agents-a365-observability-core")
-    )
-    assert requirement == "microsoft-agents-a365-observability-core>=1.0.0"
 
 
 @pytest.mark.parametrize("from_recipient", [True, False])

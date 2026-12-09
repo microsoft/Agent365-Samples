@@ -40,9 +40,8 @@ from microsoft_agents_a365.notifications.agent_notification import (
 from microsoft_agents_a365.notifications import EmailResponse
 
 from microsoft.opentelemetry import use_microsoft_opentelemetry
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import (
-    BaggageBuilder,
-)
+from microsoft.opentelemetry.a365.core import BaggageBuilder
+from opentelemetry.sdk.resources import Resource
 from observability_token_service import create_observability_token_resolver
 
 # --- Configuration ---
@@ -50,7 +49,7 @@ ms_agents_logger = logging.getLogger("microsoft_agents")
 ms_agents_logger.addHandler(logging.StreamHandler())
 ms_agents_logger.setLevel(logging.INFO)
 
-observability_logger = logging.getLogger("microsoft_agents_a365.observability")
+observability_logger = logging.getLogger("microsoft.opentelemetry")
 observability_logger.setLevel(logging.ERROR)
 
 logger = logging.getLogger(__name__)
@@ -77,8 +76,13 @@ def create_and_run_host(
     use_microsoft_opentelemetry(
         enable_a365=True,
         a365_use_s2s_endpoint=True,
-        enable_azure_monitor=False,
+        a365_exporter_disable_offline_storage=True,
+        instrumentation_options={"openai_agents": {"enabled": False}},
         a365_token_resolver=token_resolver,
+        resource=Resource.create({
+            "service.name": os.getenv("OBSERVABILITY_SERVICE_NAME", "agent-framework-sample"),
+            "service.namespace": os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "agent365-samples"),
+        }),
     )
 
     host = GenericAgentHost(agent_class, *agent_args, **agent_kwargs)

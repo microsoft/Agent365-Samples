@@ -19,7 +19,7 @@ jobs:
 
     strategy:
       matrix:
-        node-version: ['18', '20']
+        node-version: ['22', '24']
 
     steps:
     - name: Checkout repository
@@ -36,6 +36,15 @@ jobs:
     - name: Build
       run: npm run build
 
-    - name: Verify business authentication contracts
+    - name: Verify OpenAI instrumentation and business authentication contracts
       working-directory: .
-      run: node --test --test-name-pattern="business (tool/OBO authorization|auth contract)" tests/observability/node-app-token.test.cjs
+      run: node --test --test-name-pattern="^OpenAI |business (tool/OBO authorization|auth contract)" tests/observability/node-app-token.test.cjs
+
+    - name: Verify real S2S exporters and isolated app-only auth across standalone samples
+      if: matrix.node-version == '24'
+      working-directory: .
+      run: |
+        for sample in nodejs/{claude,langchain,copilot-studio,devin,perplexity,vercel-sdk}/sample-agent nodejs/autonomous/github-trending; do
+          npm install --prefix "$sample"
+        done
+        node --test tests/observability/node-app-token.test.cjs

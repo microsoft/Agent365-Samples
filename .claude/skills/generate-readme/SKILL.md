@@ -56,7 +56,7 @@ A table of patterns demonstrated and their file locations:
 
 - <Runtime/SDK version>
 - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
-- [Agent 365 CLI](https://learn.microsoft.com/microsoft-agent-365/developer/agent-365-cli) (install: `dotnet tool install --global Microsoft.Agents.A365.DevTools.Cli --prerelease`)
+- [Agent 365 CLI](https://learn.microsoft.com/microsoft-agent-365/developer/agent-365-cli) (install: `dotnet tool install --global Microsoft.Agents.A365.DevTools.Cli`)
 - An Azure OpenAI resource with a deployed model (e.g., `gpt-4o`)
 - An Entra tenant with at minimum the **Agent ID Developer** role
 - <Any additional prerequisites specific to the sample>
@@ -109,7 +109,7 @@ Write the section as:
 <Configuration reference — either a table of .env variables or appsettings.json keys. Include "Set by" column (CLI or Manual).>
 ```
 
-For Python and Node.js samples, include `ENABLE_A365_OBSERVABILITY_EXPORTER`, `ENABLE_A365_OBSERVABILITY`, `OTEL_LOG_LEVEL`, and `A365_OBSERVABILITY_LOG_LEVEL` in the configuration table. If they are not set, prompt the user and ask if they would like them to be added. If yes, add them. Default values are `ENABLE_A365_OBSERVABILITY_EXPORTER`=true, `ENABLE_A365_OBSERVABILITY`=true, `A365_OBSERVABILITY_LOG_LEVEL`=info, and `OTEL_LOG_LEVEL`=Debug. For .NET samples, these environment variables do not apply — the A365 exporter is controlled in code via `ExportTarget.Agent365`, and log levels are configured in `appsettings.json` under `Logging:LogLevel`. The .NET equivalents are: `Logging:LogLevel:OpenTelemetry` (equivalent of `OTEL_LOG_LEVEL`) and `Logging:LogLevel:Microsoft.Agents.A365.Observability` (equivalent of `A365_OBSERVABILITY_LOG_LEVEL`).
+For Agent 365 SDK v3, document the Microsoft OpenTelemetry distro and its actual configuration in the sample, not the retired Agent 365 observability packages. For Python and Node.js, explain how to opt in to Agent 365 export and when the token provider needs `AGENT365_OBS_*` settings. For .NET, describe the `ExportTarget.Agent365` configuration when present. Use the sample's actual defaults; don't enable export for local runs that lack credentials.
 
 ### 6. Running the Agent Locally
 
