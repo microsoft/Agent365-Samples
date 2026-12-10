@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<UserSecretsId>a1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e</UserSecretsId>
+		<Nullable>enable</Nullable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- A365 SDK Packages -->
+		<PackageReference Include="Microsoft.Agents.A365.Notifications" Version="[3.0.0]" />
+		<PackageReference Include="Microsoft.OpenTelemetry" Version="1.0.1" />
+		<PackageReference Include="Azure.Identity" Version="1.17.1" Aliases="global,ObservabilityIdentity" />
+
+		<!-- Agent Framework + Copilot Studio Packages.
+		     All Microsoft.Agents.* assemblies ship AssemblyVersion 0.1.0.0, so the runtime binds by
+		     name and NuGet unification silently picks one Microsoft.Agents.Core for everyone.
+		     Keep this family pinned to a single version — floating ranges produce TypeLoadException
+		     at startup when Core drifts ahead of Builder/Connector. -->
+		<PackageReference Include="Microsoft.Agents.CopilotStudio.Client" Version="1.4.83" />
+		<PackageReference Include="Microsoft.Agents.Authentication.Msal" Version="1.4.83" />
+		<PackageReference Include="Microsoft.Agents.Hosting.AspNetCore" Version="1.4.83" />
+
+	</ItemGroup>
+
+</Project>

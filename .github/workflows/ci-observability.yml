@@ -48,5 +48,5 @@ jobs:
     - name: Restore test dependencies
       run: dotnet restore tests/e2e/Agent365.E2E.Tests.csproj
 
-    - name: Run ObservabilityAppTokenTests
-      run: dotnet test tests/e2e/Agent365.E2E.Tests.csproj --no-restore --filter FullyQualifiedName~ObservabilityAppTokenTests
+    - name: Run app-token and Copilot Studio regression tests
+      run: dotnet test tests/e2e/Agent365.E2E.Tests.csproj --no-restore --configuration Release --filter "FullyQualifiedName~ObservabilityAppTokenTests|FullyQualifiedName~CopilotStudio"
