@@ -103,9 +103,11 @@ Observability for Google ADK is configured in the hosting layer (`main.py`) rath
 # In main.py
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from opentelemetry.sdk.resources import Resource
-from observability_token_service import create_observability_token_resolver, prepare_trace_export
+from agentic_observability import create_observability_token_resolver
+from observability_token_service import prepare_trace_export
 
 def main():
+    token_resolver = None
     if os.getenv("ENABLE_OBSERVABILITY", "true").lower() == "true":
         prepare_trace_export()
         token_resolver = create_observability_token_resolver()
@@ -123,13 +125,18 @@ def main():
                 "service.namespace": os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "GoogleADKTesting"),
             }),
         )
+
+    agent_application = MyAgent(GoogleADKAgent(observability_token_resolver=token_resolver))
+    if token_resolver is not None:
+        token_resolver.configure(agent_application.connection_manager.get_default_connection)
+    start_server(agent_application)
 ```
 
 **What it does**: Configures Microsoft Agent 365 observability via the Microsoft OpenTelemetry Distro.
 
 **What happens**:
 1. Sets up distributed tracing across your agent's operations
-2. Uses dedicated `AGENT365_OBS_*` settings for app-only S2S export when `ENABLE_A365_OBSERVABILITY_EXPORTER=true`; otherwise uses console tracing
+2. Uses the SDK hosting connection and runtime activity identity for app-only S2S export when `ENABLE_A365_OBSERVABILITY_EXPORTER=true`; no fixed instance ID is required at startup
 3. Automatically tracks agent invocations, tool calls, and errors
 
 **In the agent code**, observability context is passed via `BaggageBuilder`:
@@ -242,21 +249,21 @@ async def invoke_agent(
 ```python
 async def invoke_agent_with_scope(self, message: str, auth, auth_handler_name, context):
     recipient = context.activity.recipient
-    tenant_id = (
-        getattr(recipient, "tenant_id", None)
-        or os.getenv("AGENT365_OBS_TENANT_ID")
-        or os.getenv("AGENTIC_TENANT_ID", "")
-    )
-    agent_id = (
-        getattr(recipient, "agentic_app_id", None)
-        or os.getenv("AGENT365_OBS_AGENT_ID")
-        or os.getenv("AGENTIC_APP_ID", "")
-    )
+    tenant_id = getattr(recipient, "tenant_id", None) or getattr(context.activity.conversation, "tenant_id", None)
+    agent_id = getattr(recipient, "agentic_app_id", None)
+    # The implementation validates runtime IDs and prefetches an OBS token
+    # before opening invocation and inference spans.
+    ...
     with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
         return await self.invoke_agent(message, auth, auth_handler_name, context)
 ```
 
 **Note**: Uses `agentic_app_id` (the agent instance app ID), not `agentic_user_id`. The observability backend requires `agent_id` on the route, token `azp`, and span `gen_ai.agent.id` to all match the app instance ID.
+
+The full implementation skips Agent 365 spans for anonymous or incomplete
+activities, never fills identity from blueprint/user/environment IDs, and
+prepares a validated app-only token before creating semantic spans. Token
+acquisition failures are logged and do not interrupt the model/MCP operation.
 
 **Why it's important**: This is the core conversation handler - it orchestrates the entire agent invocation flow!
 

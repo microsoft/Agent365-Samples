@@ -37,55 +37,54 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 This sample does not also send traces to an OTLP collector. If the process inherits `OTEL_EXPORTER_OTLP_ENDPOINT` or a signal-specific `OTEL_EXPORTER_OTLP_*_ENDPOINT`, unset it before starting this sample. For an intentional collector destination, use the [OTLP sample](../../observability-with-otlp).
 
-OBS attribution uses `recipient.agentic_app_id`, or the explicitly configured
-`AGENT365_OBS_AGENT_ID` when instance metadata is absent. It never treats the
-agent-user object ID as the application client ID. Business authentication and
-the caller's user metadata are not changed.
+Observability follows the runtime-identity pattern from the
+[Node.js Google ADK sample](../../../nodejs/google-adk/sample-agent).
+It uses `activity.recipient.agentic_app_id` and the recipient's tenant, falling
+back only to the activity's conversation tenant. It never substitutes a blueprint,
+agent-user object ID, or environment-only identity.
 
-When enabling A365 export, provide these **dedicated** settings in `.env` or deployment
-secrets. Leaving the exporter disabled retains console-only observability.
+Enable export in `.env` or deployment settings:
 
 ```dotenv
 ENABLE_A365_OBSERVABILITY_EXPORTER=true
-AGENT365_OBS_TENANT_ID=<<YOUR_TENANT_ID>>
-AGENT365_OBS_AGENT_ID=<<YOUR_AGENT_INSTANCE_CLIENT_ID>>
-AGENT365_OBS_BLUEPRINT_CLIENT_ID=<<YOUR_BLUEPRINT_CLIENT_ID>>
-AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
 ```
 
-Use the actual **instance client ID**, never `AGENTIC_USER_ID`, a blueprint, or a
-service-principal object ID. Permissionless S2S export is conditional on **eligible
-agent instance registration** and authorization, not merely Entra identity
-creation or selecting the S2S endpoint. This sample does not provision identities or
-grant OBS permissions; workload MCP/Graph/OBO permissions remain independent.
+The server can start before it receives an agent instance ID. There is no startup
+requirement for `AGENT365_OBS_AGENT_ID`, and the old dedicated `AGENT365_OBS_*`
+settings are not used by the runtime exporter.
 
-This sample provider is single-instance: one configured tenant and agent instance, plus a separate blueprint secret. It has no managed-identity option and requests tokens from `login.microsoftonline.com`, so sovereign clouds need provider changes. Multi-instance or multi-tenant deployments should cache per agent/tenant and reuse the hosting connection credential.
+`agentic_observability.py` reuses the hosting application's default
+`SERVICE_CONNECTION`. On a valid turn it calls
+`get_agentic_application_token(tenant_id, agent_id)`, then uses MSAL to exchange
+the assertion for `api://9b975845-388f-4429-889e-eab1ef63949c/.default`.
+The token is acquired before semantic spans start, so the synchronous Python
+exporter can read the cache without running asynchronous authentication on its
+worker thread. See the official [agentic S2S setup](https://learn.microsoft.com/microsoft-agent-365/developer/observability-authentication-setup#agent-365-enabled-using-s2s).
 
-Absent or empty `roles` are accepted only with `idtyp=app`, or without `idtyp` when
-`oid` equals `sub`. Valid nonempty roles also support legacy app tokens without
-`idtyp`; any `scp` claim is rejected.
+Tokens are cached per agent and tenant, refreshed 60 seconds before expiry, and
+validated for app-only claims, audience, tenant and client ID. Concurrent turns
+share acquisition. The token is checked again before the completed turn's
+semantic spans close; queued spans can use a cached token until its actual expiry.
+Failures are logged without tokens or response bodies and
+back off for 60 seconds; there is no stale-token, delegated-token or legacy-route
+fallback. Model/MCP work continues when telemetry authentication is unavailable.
 
-`observability_token_service.py` adapts the autonomous sample's
-[two-step FMI flow](https://learn.microsoft.com/entra/agent-id/autonomous-agent-authentication-authorization-flow):
-blueprint credentials + `fmi_path=agent instance client ID` acquire T1 for
-`api://AzureADTokenExchange/.default`; the instance uses T1 as its client assertion
-to request `api://9b975845-388f-4429-889e-eab1ef63949c/.default`. Both grants are
-`client_credentials`. Business MCP/Graph/OBO authentication and original user/agent
-baggage are not changed.
+Turns without a hosting-authenticated identity or a valid runtime instance,
+tenant, or conversation ID explicitly
+skip Agent 365 semantic spans. This is expected for anonymous Playground requests:
+enabling the exporter does not create an instance identity or prove ingestion.
+Local requests carrying an `Authorization` header are JWT-validated using the
+configured service connection, so genuine Microsoft 365 traffic through a local
+tunnel can export. Anonymous local requests remain supported, but don't export
+Agent 365 semantic spans. Production message requests always require validation.
+Registered-instance eligibility and backend authorization are still required.
+Business MCP/Graph authentication and caller metadata are unchanged.
 
-Missing/placeholder settings fail when export is enabled; with export disabled, placeholders do not block local/Playground startup. Export tenant/agent and returned
-token identity must match the configured instance, and delegated `scp` tokens are
-rejected. The OBS-only cache uses real `expires_in`/`exp` with a 60-second refresh margin.
-Token failures produce safe errors without stale, empty, delegated or legacy-route
-fallback. On 401/403, check IDs, blueprint credentials, instance registration and authorization
-for the exact agent instance.
-If existing instrumentation supplies an agent-user/object ID as agent baggage, export
-fails closed: do not put that ID in the dedicated client-ID setting or rewrite baggage
-merely to bypass the check.
-
-The provided secret flow is for **development**. Production should use the documented
-certificate/managed-identity blueprint assertion flow through your approved provider.
-
+Configure the blueprint credential on `SERVICE_CONNECTION`; use an SDK-supported
+certificate or managed-identity credential for production rather than a client
+secret. The Observability exchange currently uses the public
+`login.microsoftonline.com` authority. Sovereign clouds require corresponding
+authority/resource changes.
 
 ---
 
@@ -342,10 +341,6 @@ Blueprint values come from `a365.config.json` and `a365.generated.config.json` (
 | `PYTHON_ENVIRONMENT` | — | `production` |
 | `OBSERVABILITY_SERVICE_NAME` | — | `GoogleADKSampleAgent` |
 | `OBSERVABILITY_SERVICE_NAMESPACE` | — | `GoogleADKTesting` |
-| `AGENT365_OBS_TENANT_ID` | Entra ID | Tenant ID for OBS export |
-| `AGENT365_OBS_AGENT_ID` | Agent instance | Actual agent instance application client ID, not the blueprint or user Object ID |
-| `AGENT365_OBS_BLUEPRINT_CLIENT_ID` | `a365.generated.config.json` → `agentBlueprintId` | Blueprint client ID for the dedicated OBS resolver |
-| `AGENT365_OBS_BLUEPRINT_CLIENT_SECRET` | Deployment secrets | Development-only blueprint credential; see [Observability S2S export](#observability-s2s-export) for production guidance |
 | `LOG_LEVEL` | — | `DEBUG` |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | — | `true` (Azure App Service only) |
 
@@ -439,7 +434,7 @@ Once the instance is created and approved, the AI Teammate user is provisioned i
    AGENTIC_USER_ID=<Object ID of the AI Teammate user from Entra>
    ```
 
-> **Note:** Runtime agent identity is delivered per-message via `activity.recipient`; these variables are local fallbacks. For OBS export, configure the separate `AGENT365_OBS_*` settings described above. The OBS agent client ID must match the runtime agent instance.
+> **Note:** Runtime agent identity is delivered per-message via `activity.recipient`. Observability uses that identity and the hosting connection; local environment fallbacks do not substitute for a real instance when exporting Agent 365 spans.
 
 > **Note:** The agent user creation is asynchronous — it can take a few minutes to a few hours to become searchable in Teams after the instance is approved.
 
@@ -469,10 +464,6 @@ All configuration is via environment variables (`.env` for local, App Settings f
 | `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `OBSERVABILITY_SERVICE_NAME` | `GoogleADKSampleAgent` | Service name for OpenTelemetry traces |
 | `OBSERVABILITY_SERVICE_NAMESPACE` | `GoogleADKTesting` | Service namespace for OpenTelemetry traces |
-| `AGENT365_OBS_TENANT_ID` | — | Tenant ID; required when OBS export is enabled |
-| `AGENT365_OBS_AGENT_ID` | — | Actual agent instance application client ID; must match runtime attribution |
-| `AGENT365_OBS_BLUEPRINT_CLIENT_ID` | — | Blueprint client ID for OBS-only authentication |
-| `AGENT365_OBS_BLUEPRINT_CLIENT_SECRET` | — | Development-only blueprint credential; see production guidance above |
 
 ---
 

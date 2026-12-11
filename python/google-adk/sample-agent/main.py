@@ -18,7 +18,8 @@ from microsoft_agents.hosting.aiohttp import start_agent_process, jwt_authorizat
 # Microsoft Agent 365 Observability Imports
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from opentelemetry.sdk.resources import Resource
-from observability_token_service import create_observability_token_resolver, prepare_trace_export
+from agentic_observability import create_observability_token_resolver
+from observability_token_service import prepare_trace_export
 
 # Load environment variables from .env file
 from dotenv import load_dotenv
@@ -93,14 +94,21 @@ def start_server(agent_app: AgentApplication):
     # that must return 200 without authentication.
     @web_middleware
     async def selective_jwt_auth(request, handler):
-        if request.method == "POST" and request.path == "/api/messages":
+        if (
+            request.method == "POST"
+            and request.path == "/api/messages"
+            and (isProduction or "Authorization" in request.headers)
+        ):
             return await jwt_authorization_middleware(request, handler)
         return await handler(request)
 
     middlewares = [anonymous_claims]
-    if agent_auth_config and isProduction:
+    if agent_auth_config:
         middlewares.append(selective_jwt_auth)
-        logger.info("JWT authorization middleware enabled (POST /api/messages only)")
+        logger.info(
+            "JWT authorization middleware enabled for POST /api/messages "
+            "(required in production; validates authenticated local requests)"
+        )
 
     # Health / readiness endpoint — returns 200 for Azure App Service probes.
     async def health_check(req: Request) -> Response:
@@ -137,6 +145,7 @@ def start_server(agent_app: AgentApplication):
 
 def main():
     """Main function to run the sample agent application."""
+    token_resolver = None
     # Configure observability from .env
     # ENABLE_OBSERVABILITY=true/false controls whether tracing is set up.
     # ENABLE_A365_OBSERVABILITY_EXPORTER=true sends traces to the A365 backend;
@@ -166,7 +175,9 @@ def main():
     else:
         logger.info("Observability disabled (ENABLE_OBSERVABILITY=false)")
 
-    agent_application = MyAgent(GoogleADKAgent())
+    agent_application = MyAgent(GoogleADKAgent(observability_token_resolver=token_resolver))
+    if token_resolver is not None:
+        token_resolver.configure(agent_application.connection_manager.get_default_connection)
     start_server(agent_application)
 
 

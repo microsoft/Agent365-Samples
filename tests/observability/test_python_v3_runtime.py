@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 import requests
 from microsoft_agents.activity import Activity, ChannelAccount, ConversationAccount
+from microsoft_agents.hosting.core import ClaimsIdentity
 from microsoft_agents_a365.notifications import EmailResponse
 from opentelemetry import trace
 
@@ -111,28 +112,26 @@ def test_google_lifecycle_notification_does_not_invoke_agent_or_reply(monkeypatc
     context.send_activity.assert_not_awaited()
 
 
-@pytest.mark.parametrize("recipient_id,obs_id,source", [
-    ("recipient-private-1234", "obs-private-5678", "activity.recipient.agentic_app_id"),
-    (None, "obs-private-5678", "env:AGENT365_OBS_AGENT_ID"),
-    (None, None, "env:AGENTIC_APP_ID"),
-])
 @pytest.mark.parametrize("level", [logging.DEBUG, logging.INFO])
 def test_google_observability_diagnostics_mask_identity(
-    monkeypatch, caplog, recipient_id, obs_id, source, level,
+    monkeypatch, caplog, level,
 ):
     sample = load_sample(monkeypatch, "google-adk/sample-agent/agent.py")
-    tenant_id = "tenant-private-9012"
-    fallback_id = "fallback-private-3456"
-    monkeypatch.setenv("AGENT365_OBS_TENANT_ID", tenant_id)
-    monkeypatch.setenv("AGENTIC_APP_ID", fallback_id)
-    if obs_id:
-        monkeypatch.setenv("AGENT365_OBS_AGENT_ID", obs_id)
-    else:
-        monkeypatch.delenv("AGENT365_OBS_AGENT_ID", raising=False)
+    tenant_id = "11111111-1111-1111-1111-111111119012"
+    recipient_id = "22222222-2222-2222-2222-222222221234"
+    monkeypatch.setenv("ENABLE_OBSERVABILITY", "true")
     instance = object.__new__(sample.GoogleADKAgent)
+    instance.agent_name = "test-agent"
+    instance.model = "test-model"
+    instance.observability_token_resolver = None
     instance.invoke_agent = AsyncMock(return_value="Reply")
-    context = SimpleNamespace(activity=SimpleNamespace(
-        recipient=SimpleNamespace(agentic_app_id=recipient_id),
+    context = SimpleNamespace(identity=ClaimsIdentity(
+        {"aud": "33333333-3333-3333-3333-333333333333"}, security_token="validated-turn-token",
+    ), activity=SimpleNamespace(
+        recipient=SimpleNamespace(agentic_app_id=recipient_id, tenant_id=tenant_id),
+        conversation=SimpleNamespace(id="conversation"),
+        from_property=None,
+        id="activity",
     ))
     with caplog.at_level(level, logger=sample.__name__):
         assert asyncio.run(
@@ -141,11 +140,10 @@ def test_google_observability_diagnostics_mask_identity(
     messages = [record.getMessage() for record in caplog.records if record.name == sample.__name__]
     if level == logging.DEBUG:
         assert len(messages) == 1
-        expected_id = recipient_id or obs_id or fallback_id
-        assert f"***{expected_id[-4:]}" in messages[0]
+        assert "***1234" in messages[0]
         assert "***9012" in messages[0]
-        assert source in messages[0]
-        assert all(value not in messages[0] for value in (expected_id, tenant_id))
+        assert "activity.recipient.agentic_app_id" in messages[0]
+        assert all(value not in messages[0] for value in (recipient_id, tenant_id))
     else:
         assert messages == []
 

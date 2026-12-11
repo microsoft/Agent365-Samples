@@ -44,7 +44,7 @@ This sample demonstrates an agent built using Google's Agent Development Kit (AD
 
 ### main.py
 Entry point and server startup:
-- Configures observability via `use_microsoft_opentelemetry()`
+- Configures observability via `use_microsoft_opentelemetry()` and binds the SDK hosting connection after initialization
 - Builds JWT auth middleware for production
 - Starts aiohttp server on configured port
 
@@ -59,7 +59,8 @@ Agent hosting framework:
 Core agent implementation:
 - Google ADK Agent with Gemini model
 - MCP tool initialization with bearer token validation and timeout
-- Observability baggage injection (`agentic_app_id`, not `agentic_user_id`)
+- Runtime-only observability identity (`agentic_app_id`, not `agentic_user_id`)
+- App-only token prefetch before nested invocation/inference spans
 - Per-turn instruction personalization with user display name
 
 ### mcp_tool_registration_service.py
@@ -67,6 +68,13 @@ MCP tool integration:
 - Discovers MCP servers via `McpToolServerConfigurationService`
 - Creates `McpToolset` with `StreamableHTTPConnectionParams` for each server
 - Returns new Agent instance with tools attached
+
+### agentic_observability.py
+Observability authentication:
+- Starts without a fixed instance ID or separate OBS secret
+- Reuses the hosting connection for the two-step agentic S2S exchange
+- Validates and caches app-only tokens per runtime agent/tenant identity
+- Logs failures with backoff and never substitutes delegated or stale tokens
 
 ## Google ADK-Specific Patterns
 
@@ -136,10 +144,7 @@ CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID=...
 # Observability
 ENABLE_OBSERVABILITY=true
 ENABLE_A365_OBSERVABILITY_EXPORTER=true   # false for local dev
-AGENT365_OBS_TENANT_ID=<<YOUR_TENANT_ID>>
-AGENT365_OBS_AGENT_ID=<<YOUR_AGENT_INSTANCE_CLIENT_ID>>
-AGENT365_OBS_BLUEPRINT_CLIENT_ID=<<YOUR_BLUEPRINT_CLIENT_ID>>
-AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
+# Runtime activity supplies OBS identity; SERVICE_CONNECTION supplies credentials.
 ```
 
 ## Message Flow
@@ -149,7 +154,9 @@ AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
 2. JWT validation (production) or anonymous claims (local dev)
 3. MyAgent routes to message_handler (hosting.py)
 4. Immediate ack: "Got it — working on it…" + typing indicator loop
-5. GoogleADKAgent.invoke_agent_with_scope() — sets observability baggage
+5. GoogleADKAgent.invoke_agent_with_scope() — validates runtime identity, prefetches
+   an app-only OBS token, and creates baggage plus invocation/inference spans.
+   Anonymous turns skip Agent 365 spans; OBS failures do not block model/MCP work.
 6. _initialize_agent() — MCP tool registration with 10s timeout
 7. Runner.run_debug() — Gemini processes message with tools
 8. Response sent back to user; typing loop cancelled; MCP connections cleaned up
