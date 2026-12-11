@@ -1,3 +1,15 @@
+<!--
+---
+name: "Google ADK Sample Agent - Python"
+page_type: sample
+languages:
+- python
+products:
+- agent-365
+description: "Build a Google ADK agent in Python with Agent 365 observability, notifications, and MCP tools."
+---
+-->
+
 # Google ADK Sample Agent - Python
 
 This sample demonstrates how to build an agent using Google ADK in Python with the Microsoft Agent 365 SDK. It covers:
@@ -7,9 +19,73 @@ This sample demonstrates how to build an agent using Google ADK in Python with t
 - **Tools**: Model Context Protocol tools for building advanced agent solutions
 - **Hosting Patterns**: Hosting with Microsoft 365 Agents SDK
 
-This sample uses the [Microsoft Agent 365 SDK for Python](https://github.com/microsoft/Agent365-python).
+Agent 365 notifications and tooling target SDK **3.0.0**. Tracing is provided separately by the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`microsoft-opentelemetry` 1.6.0). The exporter uses app-only S2S authentication and does not persist failed spans to disk.
 
-For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/).
+This sample uses the following packages:
+
+- [microsoft-agents-activity · PyPI](https://pypi.org/project/microsoft-agents-activity/)
+- [microsoft-agents-authentication-msal · PyPI](https://pypi.org/project/microsoft-agents-authentication-msal/)
+- [microsoft-agents-hosting-aiohttp · PyPI](https://pypi.org/project/microsoft-agents-hosting-aiohttp/)
+- [microsoft-agents-hosting-core · PyPI](https://pypi.org/project/microsoft-agents-hosting-core/)
+- [microsoft-agents-a365-notifications · PyPI](https://pypi.org/project/microsoft-agents-a365-notifications/)
+- [microsoft-opentelemetry · PyPI](https://pypi.org/project/microsoft-opentelemetry/)
+- [microsoft-agents-a365-tooling · PyPI](https://pypi.org/project/microsoft-agents-a365-tooling/)
+
+For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
+
+## Observability S2S export
+
+This sample does not also send traces to an OTLP collector. If the process inherits `OTEL_EXPORTER_OTLP_ENDPOINT` or a signal-specific `OTEL_EXPORTER_OTLP_*_ENDPOINT`, unset it before starting this sample. For an intentional collector destination, use the [OTLP sample](../../observability-with-otlp).
+
+OBS attribution uses `recipient.agentic_app_id`, or the explicitly configured
+`AGENT365_OBS_AGENT_ID` when instance metadata is absent. It never treats the
+agent-user object ID as the application client ID. Business authentication and
+the caller's user metadata are not changed.
+
+When enabling A365 export, provide these **dedicated** settings in `.env` or deployment
+secrets. Leaving the exporter disabled retains console-only observability.
+
+```dotenv
+ENABLE_A365_OBSERVABILITY_EXPORTER=true
+AGENT365_OBS_TENANT_ID=<<YOUR_TENANT_ID>>
+AGENT365_OBS_AGENT_ID=<<YOUR_AGENT_INSTANCE_CLIENT_ID>>
+AGENT365_OBS_BLUEPRINT_CLIENT_ID=<<YOUR_BLUEPRINT_CLIENT_ID>>
+AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
+```
+
+Use the actual **instance client ID**, never `AGENTIC_USER_ID`, a blueprint, or a
+service-principal object ID. Permissionless S2S export is conditional on **eligible
+agent instance registration** and authorization, not merely Entra identity
+creation or selecting the S2S endpoint. This sample does not provision identities or
+grant OBS permissions; workload MCP/Graph/OBO permissions remain independent.
+
+This sample provider is single-instance: one configured tenant and agent instance, plus a separate blueprint secret. It has no managed-identity option and requests tokens from `login.microsoftonline.com`, so sovereign clouds need provider changes. Multi-instance or multi-tenant deployments should cache per agent/tenant and reuse the hosting connection credential.
+
+Absent or empty `roles` are accepted only with `idtyp=app`, or without `idtyp` when
+`oid` equals `sub`. Valid nonempty roles also support legacy app tokens without
+`idtyp`; any `scp` claim is rejected.
+
+`observability_token_service.py` adapts the autonomous sample's
+[two-step FMI flow](https://learn.microsoft.com/entra/agent-id/autonomous-agent-authentication-authorization-flow):
+blueprint credentials + `fmi_path=agent instance client ID` acquire T1 for
+`api://AzureADTokenExchange/.default`; the instance uses T1 as its client assertion
+to request `api://9b975845-388f-4429-889e-eab1ef63949c/.default`. Both grants are
+`client_credentials`. Business MCP/Graph/OBO authentication and original user/agent
+baggage are not changed.
+
+Missing/placeholder settings fail when export is enabled; with export disabled, placeholders do not block local/Playground startup. Export tenant/agent and returned
+token identity must match the configured instance, and delegated `scp` tokens are
+rejected. The OBS-only cache uses real `expires_in`/`exp` with a 60-second refresh margin.
+Token failures produce safe errors without stale, empty, delegated or legacy-route
+fallback. On 401/403, check IDs, blueprint credentials, instance registration and authorization
+for the exact agent instance.
+If existing instrumentation supplies an agent-user/object ID as agent baggage, export
+fails closed: do not put that ID in the dedicated client-ID setting or rewrite baggage
+merely to bypass the check.
+
+The provided secret flow is for **development**. Production should use the documented
+certificate/managed-identity blueprint assertion flow through your approved provider.
+
 
 ---
 
@@ -65,7 +141,7 @@ The fastest way is the **AI-guided setup** — attach the instruction file to Gi
 Follow the steps in #file:a365-setup-instructions.md
 ```
 
-> See [AI-guided setup for Agent 365](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/ai-guided-setup) for full instructions and to download `a365-setup-instructions.md`.
+> See [AI-guided setup for Agent 365](https://learn.microsoft.com/microsoft-agent-365/developer/ai-guided-setup) for full instructions and to download `a365-setup-instructions.md`.
 
 Alternatively, run the CLI manually:
 
@@ -176,7 +252,7 @@ agentsplayground -e "http://localhost:3978/api/messages" -c "emulator" \
 
 Run `agentsplayground --help` for all options.
 
-> For full setup documentation see [Test your agent locally in Agents Playground](https://learn.microsoft.com/en-us/microsoft-365/agents-sdk/test-with-toolkit-project).
+> For full setup documentation see [Test your agent locally in Agents Playground](https://learn.microsoft.com/microsoft-365/agents-sdk/test-with-toolkit-project).
 
 ### Testing checklist
 
@@ -219,7 +295,7 @@ a365 publish --agent-name "<your-agent-name>" --aiteammate
 
 ### Running on Azure App Service
 
-See [Deploy agent to Azure](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/deploy-agent-azure?tabs=dotnet) for full instructions.
+See [Deploy agent to Azure](https://learn.microsoft.com/microsoft-agent-365/developer/deploy-agent-azure?tabs=dotnet) for full instructions.
 
 Set `messagingEndpoint` in `a365.config.json` to your Azure Web App URL and `"needDeployment": true` (see [configuration reference above](#3-initialize-a365-configuration)).
 
@@ -235,7 +311,7 @@ python main.py
 
 The `.env` file is **not** deployed. Set all variables as Azure App Service Application Settings.
 
-All values below come from `a365.config.json` and `a365.generated.config.json` (produced by `a365 setup all`). Run `a365 config display -g` to view the decrypted generated values.
+Blueprint values come from `a365.config.json` and `a365.generated.config.json` (produced by `a365 setup all`). Agent instance identities are available after instance creation; they are not the blueprint ID. Run `a365 config display -g` to view generated values, and keep client secrets out of logs and source control.
 
 | Key | Source | Value |
 |-----|--------|-------|
@@ -244,7 +320,7 @@ All values below come from `a365.config.json` and `a365.generated.config.json` (
 | `GOOGLE_API_KEY` | Google AI Studio | Your Google API key (when `VERTEXAI=FALSE`) |
 | `GOOGLE_CLOUD_PROJECT` | GCP Console | GCP project ID (when `VERTEXAI=TRUE`) |
 | `GOOGLE_CLOUD_LOCATION` | GCP Console | e.g. `us-central1` (when `VERTEXAI=TRUE`) |
-| `GOOGLE_APPLICATION_CREDENTIALS` | GCP Console | Path to service account JSON key (when `VERTEXAI=TRUE`) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Google Cloud | Optional local service-account key path; leave unset when using platform Application Default Credentials |
 | `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID` | `a365.generated.config.json` → `agentBlueprintId` | Blueprint App ID |
 | `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTSECRET` | `a365.generated.config.json` → `agentBlueprintClientSecret` | Blueprint client secret |
 | `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID` | `a365.config.json` → `tenantId` | Azure tenant ID |
@@ -261,27 +337,21 @@ All values below come from `a365.config.json` and `a365.generated.config.json` (
 | `AGENTIC_APP_ID` | Instance creation in Copilot | Agent instance app ID (not the blueprint ID) |
 | `AGENTIC_TENANT_ID` | `a365.config.json` → `tenantId` | Azure tenant ID |
 | `AGENTIC_USER_ID` | Instance creation in Copilot | Agent user Object ID (from Entra ID → Users) |
-| `A365_AGENT_APP_INSTANCE_ID` | Same as `AGENTIC_APP_ID` | Used by SDK/distro for FIC auth |
-| `A365_AGENTIC_USER_ID` | Same as `AGENTIC_USER_ID` | Used by SDK/distro for FIC auth |
 | `ENABLE_OBSERVABILITY` | — | `true` |
 | `ENABLE_A365_OBSERVABILITY_EXPORTER` | — | `true` |
 | `PYTHON_ENVIRONMENT` | — | `production` |
 | `OBSERVABILITY_SERVICE_NAME` | — | `GoogleADKSampleAgent` |
 | `OBSERVABILITY_SERVICE_NAMESPACE` | — | `GoogleADKTesting` |
-| `AGENT_ID` | `a365.generated.config.json` → `agentBlueprintId` | Blueprint ID |
-| `AGENT365OBSERVABILITY__AGENTID` | Same as `AGENTIC_APP_ID` | Agent instance app ID for observability routing |
-| `AGENT365OBSERVABILITY__AGENTNAME` | — | Agent identity display name |
-| `AGENT365OBSERVABILITY__AGENTDESCRIPTION` | — | Agent description |
-| `AGENT365OBSERVABILITY__TENANTID` | `a365.config.json` → `tenantId` | Azure tenant ID |
-| `AGENT365OBSERVABILITY__AGENTBLUEPRINTID` | `a365.generated.config.json` → `agentBlueprintId` | Blueprint App ID |
-| `AGENT365OBSERVABILITY__CLIENTID` | `a365.generated.config.json` → `agentBlueprintId` | Blueprint App ID |
-| `AGENT365OBSERVABILITY__CLIENTSECRET` | `a365.generated.config.json` → `agentBlueprintClientSecret` | Blueprint client secret |
+| `AGENT365_OBS_TENANT_ID` | Entra ID | Tenant ID for OBS export |
+| `AGENT365_OBS_AGENT_ID` | Agent instance | Actual agent instance application client ID, not the blueprint or user Object ID |
+| `AGENT365_OBS_BLUEPRINT_CLIENT_ID` | `a365.generated.config.json` → `agentBlueprintId` | Blueprint client ID for the dedicated OBS resolver |
+| `AGENT365_OBS_BLUEPRINT_CLIENT_SECRET` | Deployment secrets | Development-only blueprint credential; see [Observability S2S export](#observability-s2s-export) for production guidance |
 | `LOG_LEVEL` | — | `DEBUG` |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | — | `true` (Azure App Service only) |
 
 ### Running on GCP (Cloud Run)
 
-See [Deploy agent to GCP](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/deploy-agent-gcp) for full instructions.
+See [Deploy agent to GCP](https://learn.microsoft.com/microsoft-agent-365/developer/deploy-agent-gcp) for full instructions.
 
 ```bash
 # Deploy to Cloud Run
@@ -307,7 +377,7 @@ a365 setup blueprint --endpoint-only
 
 ### Messaging endpoint reference
 
-See [Configure messaging endpoint](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/agent-messaging-endpoint) for all hosting options.
+See [Configure messaging endpoint](https://learn.microsoft.com/microsoft-agent-365/developer/agent-messaging-endpoint) for all hosting options.
 
 | Hosting | `messagingEndpoint` format | `needDeployment` |
 |---------|--------------------------|-----------------|
@@ -335,11 +405,11 @@ After `a365 deploy` and `a365 publish` complete, the following steps require bro
    https://dev.teams.microsoft.com/tools/agent-blueprint/<blueprint-id>/configuration
    ```
 
-3. Set **Agent Type** to `Bot Based`
-4. Set **Bot ID** to your `agentBlueprintId`
+3. Set **Agent Type** to `API Based`
+4. Set **Notification URL** to your agent's `messagingEndpoint`
 5. Click **Save**
 
-> See [Configure agent in Teams Developer Portal](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/create-instance#1-configure-agent-in-teams-developer-portal) and [Publish agent](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/publish) for full instructions.
+> See [Configure agent in Teams Developer Portal](https://learn.microsoft.com/microsoft-agent-365/developer/create-instance#1-configure-agent-in-teams-developer-portal) and [Publish agent](https://learn.microsoft.com/microsoft-agent-365/developer/publish) for full instructions.
 
 ### Step 2: Upload manifest to M365 Admin Center
 
@@ -348,8 +418,8 @@ After `a365 deploy` and `a365 publish` complete, the following steps require bro
 
 ### Step 3: Create agent instance
 
-1. In Microsoft Copilot, search for your blueprint name
-2. Click **Create Instance** and enter a name and email address for the AI Teammate
+1. In Microsoft Teams, open **Apps** and search for your published agent blueprint
+2. Select **Request Instance/Create Instance** and provide the requested instance details
 3. A tenant admin must approve the request at:
    ```
    https://admin.cloud.microsoft/#/agents/all/requested
@@ -367,12 +437,9 @@ Once the instance is created and approved, the AI Teammate user is provisioned i
    AGENTIC_NAME=<display name you entered>
    AGENTIC_APP_ID=<agent instance app ID from Entra>
    AGENTIC_USER_ID=<Object ID of the AI Teammate user from Entra>
-   A365_AGENT_APP_INSTANCE_ID=<same as AGENTIC_APP_ID>
-   A365_AGENTIC_USER_ID=<same as AGENTIC_USER_ID>
-   AGENT365OBSERVABILITY__AGENTID=<same as AGENTIC_APP_ID>
    ```
 
-> **Note:** These values are fallbacks — in production, the A365 platform delivers the agent identity per-message via `activity.recipient`. The env vars are used for observability configuration and as fallbacks when the activity doesn't carry the identity (e.g., local dev).
+> **Note:** Runtime agent identity is delivered per-message via `activity.recipient`; these variables are local fallbacks. For OBS export, configure the separate `AGENT365_OBS_*` settings described above. The OBS agent client ID must match the runtime agent instance.
 
 > **Note:** The agent user creation is asynchronous — it can take a few minutes to a few hours to become searchable in Teams after the instance is approved.
 
@@ -389,14 +456,12 @@ All configuration is via environment variables (`.env` for local, App Settings f
 | `GOOGLE_GENAI_USE_VERTEXAI` | `FALSE` | `TRUE` = Vertex AI, `FALSE` = public Gemini API |
 | `GOOGLE_CLOUD_PROJECT` | — | GCP project ID (required when `VERTEXAI=TRUE`) |
 | `GOOGLE_CLOUD_LOCATION` | — | GCP region, e.g. `us-central1` (required when `VERTEXAI=TRUE`) |
-| `GOOGLE_APPLICATION_CREDENTIALS` | — | Path to service account JSON key (required when `VERTEXAI=TRUE`) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | — | Optional local service-account key path; leave unset when using platform Application Default Credentials |
 | `AUTH_HANDLER_NAME` | _(empty)_ | Empty = anonymous (Playground/local), `AGENTIC` = production |
 | `BEARER_TOKEN` | _(empty)_ | Token for MCP tool access. Get with `a365 develop get-token -o raw` |
 | `AGENTIC_APP_ID` | — | Agent instance app ID (fallback; delivered per-message in production) |
 | `AGENTIC_TENANT_ID` | — | Azure tenant ID |
 | `AGENTIC_USER_ID` | — | Agent user Object ID (fallback; delivered per-message in production) |
-| `A365_AGENT_APP_INSTANCE_ID` | — | Same as `AGENTIC_APP_ID`; used by SDK/distro for FIC auth |
-| `A365_AGENTIC_USER_ID` | — | Same as `AGENTIC_USER_ID`; used by SDK/distro for FIC auth |
 | `PORT` | `3978` | Server port (Azure sets `8000` automatically) |
 | `ENABLE_OBSERVABILITY` | `true` | Enable OpenTelemetry tracing |
 | `ENABLE_A365_OBSERVABILITY_EXPORTER` | `false` | Send traces to A365 backend (`true` for production) |
@@ -404,10 +469,10 @@ All configuration is via environment variables (`.env` for local, App Settings f
 | `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `OBSERVABILITY_SERVICE_NAME` | `GoogleADKSampleAgent` | Service name for OpenTelemetry traces |
 | `OBSERVABILITY_SERVICE_NAMESPACE` | `GoogleADKTesting` | Service namespace for OpenTelemetry traces |
-| `AGENT_ID` | — | Blueprint ID for observability routing |
-| `AGENT365OBSERVABILITY__AGENTID` | — | Agent instance app ID for observability exporter |
-| `AGENT365OBSERVABILITY__CLIENTID` | — | Blueprint App ID for exporter auth |
-| `AGENT365OBSERVABILITY__CLIENTSECRET` | — | Blueprint client secret for exporter auth |
+| `AGENT365_OBS_TENANT_ID` | — | Tenant ID; required when OBS export is enabled |
+| `AGENT365_OBS_AGENT_ID` | — | Actual agent instance application client ID; must match runtime attribution |
+| `AGENT365_OBS_BLUEPRINT_CLIENT_ID` | — | Blueprint client ID for OBS-only authentication |
+| `AGENT365_OBS_BLUEPRINT_CLIENT_SECRET` | — | Development-only blueprint credential; see production guidance above |
 
 ---
 
@@ -573,8 +638,9 @@ For a detailed explanation of the agent code and implementation, see the [Agent 
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-python/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/)
-- **Security**: For security issues, please see [SECURITY.md](SECURITY.md)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing
 
@@ -589,17 +655,17 @@ This project has adopted the [Microsoft Open Source Code of Conduct](https://ope
 - [Microsoft Agent 365 SDK - Python repository](https://github.com/microsoft/Agent365-python)
 - [Microsoft 365 Agents SDK - Python repository](https://github.com/Microsoft/Agents-for-python)
 - [Google ADK API documentation](https://google.github.io/adk-docs/)
-- [Configure messaging endpoint](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/agent-messaging-endpoint)
-- [Deploy agent to Azure](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/deploy-agent-azure?tabs=dotnet)
-- [Deploy agent to GCP](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/deploy-agent-gcp)
-- [Publish agent](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/publish)
-- [Configure agent in Teams Developer Portal](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/create-instance#1-configure-agent-in-teams-developer-portal)
-- [Configure Agent Testing](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/testing?tabs=python)
-- [Test your agent locally in Agents Playground](https://learn.microsoft.com/en-us/microsoft-365/agents-sdk/test-with-toolkit-project)
+- [Configure messaging endpoint](https://learn.microsoft.com/microsoft-agent-365/developer/agent-messaging-endpoint)
+- [Deploy agent to Azure](https://learn.microsoft.com/microsoft-agent-365/developer/deploy-agent-azure?tabs=dotnet)
+- [Deploy agent to GCP](https://learn.microsoft.com/microsoft-agent-365/developer/deploy-agent-gcp)
+- [Publish agent](https://learn.microsoft.com/microsoft-agent-365/developer/publish)
+- [Configure agent in Teams Developer Portal](https://learn.microsoft.com/microsoft-agent-365/developer/create-instance#1-configure-agent-in-teams-developer-portal)
+- [Configure Agent Testing](https://learn.microsoft.com/microsoft-agent-365/developer/testing?tabs=python)
+- [Test your agent locally in Agents Playground](https://learn.microsoft.com/microsoft-365/agents-sdk/test-with-toolkit-project)
 
 ## Trademarks
 
-*Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services referenced in the documentation may be either trademarks or registered trademarks of Microsoft in the United States and/or other countries. The licenses for this project do not grant you rights to use any Microsoft names, logos, or trademarks. Microsoft's general trademark guidelines can be found at http://go.microsoft.com/fwlink/?LinkID=254653.*
+Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services referenced in the documentation may be either trademarks or registered trademarks of Microsoft in the United States and/or other countries. The licenses for this project do not grant you rights to use any Microsoft names, logos, or trademarks. Microsoft's general trademark guidelines can be found at [Microsoft Trademark and Brand Guidelines](http://go.microsoft.com/fwlink/?LinkID=254653).
 
 ## License
 

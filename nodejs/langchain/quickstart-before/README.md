@@ -4,12 +4,12 @@ This directory contains a quickstart agent implementation using Node.js and Lang
 
 ## Demonstrates
 
-This sample is used to demonstrate how to build an agent using the Microsoft Agent 365 SDK with Node.js and LangChain. The sample includes basic LangChain Agent SDK usage hosted with Agents SDK that is testable on [agentsplayground](https://learn.microsoft.com/en-us/microsoft-365/agents-sdk/test-with-toolkit-project?tabs=windows).
-Please refer to this [quickstart guide](https://review.learn.microsoft.com/en-us/microsoft-agent-365/developer/quickstart-nodejs-langchain?branch=main) on how to extend your agent using Microsoft Agent 365 SDK.
+This sample is used to demonstrate how to build an agent using the Microsoft Agent 365 SDK with Node.js and LangChain. The sample includes basic LangChain Agent SDK usage hosted with Agents SDK that is testable on [agentsplayground](https://learn.microsoft.com/microsoft-365/agents-sdk/test-with-toolkit-project?tabs=windows).
+Please refer to this [quickstart guide](https://learn.microsoft.com/microsoft-agent-365/developer/quickstart-nodejs-langchain) on how to extend your agent using Microsoft Agent 365 SDK.
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 22+
 - LangChain
 - Agents SDK
 
@@ -102,6 +102,12 @@ For detailed information about this sample, please refer to:
 - [LangChain Agent SDK Documentation](https://docs.langchain.com/oss/javascript/langchain/overview)
 - [Microsoft 365 Agents SDK](https://github.com/microsoft/Agents-for-js/tree/main)
 - [Model Context Protocol (MCP)](https://github.com/modelcontextprotocol/typescript-sdk/tree/main)
+
+## Support
+
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## 🤝 Contributing
 

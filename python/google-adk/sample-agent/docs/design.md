@@ -87,7 +87,7 @@ class GoogleADKAgent:
 
     async def invoke_agent(self, message, auth, auth_handler_name, context):
         # Initialize agent with MCP tools (with 10s timeout)
-        agent = await self._initialize_agent(auth, auth_handler_name, context)
+        agent = await self._initialize_agent(self.agent, auth, auth_handler_name, context)
 
         # Create runner and process message
         runner = Runner(
@@ -127,8 +127,6 @@ BEARER_TOKEN=...                          # For local MCP tool access
 AGENTIC_APP_ID=...
 AGENTIC_USER_ID=...
 AGENTIC_TENANT_ID=...
-A365_AGENT_APP_INSTANCE_ID=...            # Same as AGENTIC_APP_ID
-A365_AGENTIC_USER_ID=...                  # Same as AGENTIC_USER_ID
 
 # Service Connection
 CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID=...
@@ -138,6 +136,10 @@ CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID=...
 # Observability
 ENABLE_OBSERVABILITY=true
 ENABLE_A365_OBSERVABILITY_EXPORTER=true   # false for local dev
+AGENT365_OBS_TENANT_ID=<<YOUR_TENANT_ID>>
+AGENT365_OBS_AGENT_ID=<<YOUR_AGENT_INSTANCE_CLIENT_ID>>
+AGENT365_OBS_BLUEPRINT_CLIENT_ID=<<YOUR_BLUEPRINT_CLIENT_ID>>
+AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
 ```
 
 ## Message Flow
@@ -158,17 +160,16 @@ ENABLE_A365_OBSERVABILITY_EXPORTER=true   # false for local dev
 ```toml
 [project]
 dependencies = [
-    "google-adk>=1.32.0,<2",
+    "google-adk[mcp]>=2.15.1,<3",
     "microsoft-agents-hosting-aiohttp",
     "microsoft-agents-hosting-core",
     "microsoft-agents-authentication-msal",
     "microsoft-agents-activity",
-    "microsoft_agents_a365_tooling >= 1.0.0",
-    "microsoft_agents_a365_observability_core >= 1.0.0",
-    "microsoft_agents_a365_notifications >= 1.0.0",
-    "microsoft-opentelemetry >= 1.2.0",
-    "python-dotenv>=1.0.0",
-    "aiohttp>=3.9.0",
+    "microsoft-opentelemetry==1.6.0",
+    "microsoft-agents-a365-tooling==3.0.0",
+    "microsoft-agents-a365-notifications==3.0.0",
+    "python-dotenv",
+    "aiohttp",
 ]
 ```
 

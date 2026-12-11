@@ -15,8 +15,10 @@ from microsoft_agents.hosting.core import AgentApplication, ClaimsIdentity, Auth
 from microsoft_agents.hosting.core.authorization import AgentAuthConfiguration
 from microsoft_agents.hosting.aiohttp import start_agent_process, jwt_authorization_middleware
 
-# Microsoft OpenTelemetry Distro — replaces standalone configure()
+# Microsoft Agent 365 Observability Imports
 from microsoft.opentelemetry import use_microsoft_opentelemetry
+from opentelemetry.sdk.resources import Resource
+from observability_token_service import create_observability_token_resolver, prepare_trace_export
 
 # Load environment variables from .env file
 from dotenv import load_dotenv
@@ -140,16 +142,25 @@ def main():
     # ENABLE_A365_OBSERVABILITY_EXPORTER=true sends traces to the A365 backend;
     # false falls back to the console exporter (expected in local/dev).
     if os.getenv("ENABLE_OBSERVABILITY", "true").lower() == "true":
-        # Use the Microsoft OpenTelemetry Distro with built-in FIC token resolver.
-        # The distro reads CONNECTIONS__SERVICE_CONNECTION__SETTINGS__* env vars
-        # and A365_AGENT_APP_INSTANCE_ID / A365_AGENTIC_USER_ID for FIC auth.
+        prepare_trace_export()
+        token_resolver = create_observability_token_resolver()
         use_microsoft_opentelemetry(
             enable_a365=True,
-            enable_azure_monitor=False,
+            a365_use_s2s_endpoint=True,
+            a365_token_resolver=token_resolver,
+            a365_exporter_disable_offline_storage=True,
+            instrumentation_options={"openai_agents": {"enabled": False}},
+            enable_console=token_resolver is None,
+            disable_logging=True,
+            disable_metrics=True,
+            resource=Resource.create({
+                "service.name": os.getenv("OBSERVABILITY_SERVICE_NAME", "GoogleADKSampleAgent"),
+                "service.namespace": os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "GoogleADKTesting"),
+            }),
         )
         logger.info(
-            "Observability configured via Microsoft OpenTelemetry Distro "
-            "(enable_a365=True, a365_exporter=%s)",
+            "Observability configured (service=%s, a365_exporter=%s)",
+            os.getenv("OBSERVABILITY_SERVICE_NAME", "GoogleADKSampleAgent"),
             os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false"),
         )
     else:

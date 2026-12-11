@@ -13,18 +13,9 @@ Step-by-step walkthrough of the complete agent implementation in `python/google-
 
 ## File Structure and Organization
 
-The code is organized into well-defined sections using XML tags for documentation automation and clear visual separators for developer readability.
-
-Each section follows this pattern:
-
-```python
-# =============================================================================
-# SECTION NAME
-# =============================================================================
-# <XmlTagName>
-[actual code here]
-# </XmlTagName>
-```
+The sample starts in `main.py`, routes activities through `MyAgent` in `hosting.py`,
+and invokes `GoogleADKAgent` in `agent.py`. MCP registration and OBS-only token
+acquisition are implemented in sample-local services.
 
 ---
 
@@ -62,7 +53,7 @@ from microsoft.opentelemetry.a365.core import BaggageBuilder
 def __init__(
     self,
     agent_name: str = "my_agent",
-    model: str = "gemini-2.0-flash",
+    model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
     description: str = "Agent to test Mcp tools.",
     instruction: str = "You are a helpful agent who can use tools...",
 ):
@@ -111,12 +102,26 @@ Observability for Google ADK is configured in the hosting layer (`main.py`) rath
 ```python
 # In main.py
 from microsoft.opentelemetry import use_microsoft_opentelemetry
+from opentelemetry.sdk.resources import Resource
+from observability_token_service import create_observability_token_resolver, prepare_trace_export
 
 def main():
     if os.getenv("ENABLE_OBSERVABILITY", "true").lower() == "true":
+        prepare_trace_export()
+        token_resolver = create_observability_token_resolver()
         use_microsoft_opentelemetry(
             enable_a365=True,
-            enable_azure_monitor=False,
+            a365_use_s2s_endpoint=True,
+            a365_token_resolver=token_resolver,
+            a365_exporter_disable_offline_storage=True,
+            instrumentation_options={"openai_agents": {"enabled": False}},
+            enable_console=token_resolver is None,
+            disable_logging=True,
+            disable_metrics=True,
+            resource=Resource.create({
+                "service.name": os.getenv("OBSERVABILITY_SERVICE_NAME", "GoogleADKSampleAgent"),
+                "service.namespace": os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "GoogleADKTesting"),
+            }),
         )
 ```
 
@@ -124,8 +129,8 @@ def main():
 
 **What happens**:
 1. Sets up distributed tracing across your agent's operations
-2. The distro reads `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__*` and `A365_AGENT_APP_INSTANCE_ID` / `A365_AGENTIC_USER_ID` for FIC auth automatically
-3. Exports traces to the A365 backend when `ENABLE_A365_OBSERVABILITY_EXPORTER=true`
+2. Uses dedicated `AGENT365_OBS_*` settings for app-only S2S export when `ENABLE_A365_OBSERVABILITY_EXPORTER=true`; otherwise uses console tracing
+3. Automatically tracks agent invocations, tool calls, and errors
 
 **In the agent code**, observability context is passed via `BaggageBuilder`:
 
@@ -141,15 +146,16 @@ with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
 ## Step 4: MCP Server Setup
 
 ```python
-async def _initialize_agent(self, auth, auth_handler_name, turn_context):
+async def _initialize_agent(self, agent, auth, auth_handler_name, turn_context):
     """Initialize the agent with MCP tools and authentication."""
     try:
         # Add MCP tools to the agent
         tool_service = McpToolRegistrationService()
         return await tool_service.add_tool_servers_to_agent(
-            agent=self.agent,
+            agent=agent,
             agentic_app_id=os.getenv("AGENTIC_APP_ID", "agent123"),
             auth=auth,
+            auth_handler_name=auth_handler_name,
             context=turn_context,
             auth_token=os.getenv("BEARER_TOKEN", ""),
         )
@@ -189,7 +195,14 @@ async def invoke_agent(
 ) -> str:
     """Invoke the agent with a user message."""
     # Initialize agent with MCP tools
-    agent = await self._initialize_agent(auth, auth_handler_name, context)
+    display_name = getattr(context.activity.from_property, "name", None) or "unknown"
+    personalized_agent = Agent(
+        name=self.agent_name,
+        model=self.model,
+        description=self.description,
+        instruction=self._get_instruction(display_name),
+    )
+    agent = await self._initialize_agent(personalized_agent, auth, auth_handler_name, context)
 
     # Create the Google ADK runner
     runner = Runner(
@@ -229,8 +242,16 @@ async def invoke_agent(
 ```python
 async def invoke_agent_with_scope(self, message: str, auth, auth_handler_name, context):
     recipient = context.activity.recipient
-    tenant_id = getattr(recipient, "tenant_id", None) or os.getenv("AGENTIC_TENANT_ID", "")
-    agent_id = getattr(recipient, "agentic_app_id", None) or os.getenv("AGENTIC_APP_ID", "")
+    tenant_id = (
+        getattr(recipient, "tenant_id", None)
+        or os.getenv("AGENT365_OBS_TENANT_ID")
+        or os.getenv("AGENTIC_TENANT_ID", "")
+    )
+    agent_id = (
+        getattr(recipient, "agentic_app_id", None)
+        or os.getenv("AGENT365_OBS_AGENT_ID")
+        or os.getenv("AGENTIC_APP_ID", "")
+    )
     with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
         return await self.invoke_agent(message, auth, auth_handler_name, context)
 ```
@@ -286,21 +307,23 @@ class MyAgent(AgentApplication):
                 storage=storage,
                 adapter=CloudAdapter(connection_manager=connection_manager),
             ),
-            connection_manager=connection_manager,
             authorization=Authorization(storage, connection_manager, **agents_sdk_config),
             **agents_sdk_config,
         )
 
         self.agent = agent
+        self.auth_handler_name = os.getenv("AUTH_HANDLER_NAME", "") or None
         self._setup_handlers()
 
     def _setup_handlers(self):
-        @self.activity("message", auth_handlers=self.auth_handlers, rank=2)
+        handler_config = {"auth_handlers": [self.auth_handler_name]} if self.auth_handler_name else {}
+
+        @self.activity("message", **handler_config, rank=2)
         async def message_handler(context: TurnContext, _: TurnState):
             response = await self.agent.invoke_agent_with_scope(
                 message=context.activity.text,
                 auth=self.auth,
-                auth_handler_name="AGENTIC",
+                auth_handler_name=self.auth_handler_name,
                 context=context
             )
             await context.send_activity(Activity(type=ActivityTypes.message, text=response))
@@ -308,17 +331,14 @@ class MyAgent(AgentApplication):
 
 ```python
 # main.py
-from microsoft.opentelemetry import use_microsoft_opentelemetry
-
 def main():
-    if os.getenv("ENABLE_OBSERVABILITY", "true").lower() == "true":
-        use_microsoft_opentelemetry(
-            enable_a365=True,
-            enable_azure_monitor=False,
-        )
-
+    # Configure the distro as shown in Step 3 before creating the agent.
+    ...
     agent_application = MyAgent(GoogleADKAgent())
     start_server(agent_application)
+
+if __name__ == "__main__":
+    main()
 ```
 
 **What it does**: Hosts the Google ADK agent as an HTTP service with Microsoft 365 Agents SDK.
