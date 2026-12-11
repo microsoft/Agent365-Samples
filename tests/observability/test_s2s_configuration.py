@@ -222,7 +222,7 @@ def test_google_adk_obs_uses_application_identity_not_agent_user(monkeypatch, fr
     value = eval(compile(ast.Expression(assignments[0].value), "google-adk", "eval"), {
         "recipient": recipient, "os": os,
     })
-    assert value == application
+    assert value == (application if from_recipient else "")
     assert recipient.agentic_user_id == user
 
 

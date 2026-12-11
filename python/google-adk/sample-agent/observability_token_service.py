@@ -4,7 +4,7 @@
 """OBS-only app tokens using the autonomous sample's two-step FMI exchange.
 
 This file is intentionally sample-local so copying/deploying this sample alone
-works. Keep the interactive samples' copies identical (covered by offline tests).
+works. The runtime resolver also reuses its app-only token validation.
 Business MCP/Graph/OBO authentication and tracing baggage are not involved.
 """
 
@@ -159,7 +159,8 @@ class ObservabilityTokenResolver:
             raise ObservabilityTokenError(f"OBS {step} response is not a Bearer token.")
         return result
 
-    def _validate_app_token(self, result, requested_at):
+    @staticmethod
+    def validate_app_token(result, requested_at, tenant_id, agent_id):
         token = result["access_token"]
         try:
             parts = token.split(".")
@@ -203,9 +204,9 @@ class ObservabilityTokenResolver:
             )
         try:
             identity_matches = (
-                _guid(claims.get("tid"), "OBS token tenant") == self.tenant_id
+                _guid(claims.get("tid"), "OBS token tenant") == tenant_id
                 and bool(client_ids)
-                and all(_guid(value, "OBS token client") == self.agent_id
+                and all(_guid(value, "OBS token client") == agent_id
                         for value in client_ids)
                 and claims.get("aud") in (
                     OBSERVABILITY_RESOURCE, f"api://{OBSERVABILITY_RESOURCE}",
@@ -238,6 +239,9 @@ class ObservabilityTokenResolver:
                 "Check the token response and system clock."
             )
         return token, min(expiries)
+
+    def _validate_app_token(self, result, requested_at):
+        return self.validate_app_token(result, requested_at, self.tenant_id, self.agent_id)
 
     def __call__(self, agent_id, tenant_id):
         if (

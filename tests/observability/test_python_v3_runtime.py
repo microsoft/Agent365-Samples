@@ -6,6 +6,7 @@
 import asyncio
 import importlib.util
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 import requests
 from microsoft_agents.activity import Activity, ChannelAccount, ConversationAccount
+from microsoft_agents.hosting.core import ClaimsIdentity
 from microsoft_agents_a365.notifications import EmailResponse
 from opentelemetry import trace
 
@@ -80,6 +82,78 @@ def test_google_email_reply_contains_an_entity_not_a_nested_activity(monkeypatch
     assert reply.text == "Reply"
     assert len(reply.entities) == 1 and isinstance(reply.entities[0], EmailResponse)
     assert reply.entities[0].html_body == "Reply"
+
+
+def test_google_lifecycle_notification_does_not_invoke_agent_or_reply(monkeypatch):
+    sample = load_sample(monkeypatch, "google-adk/sample-agent/hosting.py")
+    handlers = {}
+
+    def register(*args, **kwargs):
+        def decorate(handler):
+            handlers[handler.__name__] = handler
+            return handler
+        return decorate
+
+    instance = SimpleNamespace(
+        auth_handler_name=None,
+        conversation_update=register,
+        activity=register,
+        agent_notification=SimpleNamespace(on_agent_notification=register),
+        agent=SimpleNamespace(invoke_agent_with_scope=AsyncMock()),
+    )
+    sample.MyAgent._setup_handlers(instance)
+    context = SimpleNamespace(send_activity=AsyncMock())
+    notification = SimpleNamespace(
+        notification_type=sample.NotificationTypes.AGENT_LIFECYCLE,
+        activity=None,
+    )
+    asyncio.run(handlers["agent_notification_handler"](context, None, notification))
+    instance.agent.invoke_agent_with_scope.assert_not_awaited()
+    context.send_activity.assert_not_awaited()
+
+
+@pytest.mark.parametrize("level", [logging.DEBUG, logging.INFO])
+def test_google_observability_diagnostics_mask_identity(
+    monkeypatch, caplog, level,
+):
+    sample = load_sample(monkeypatch, "google-adk/sample-agent/agent.py")
+    tenant_id = "11111111-1111-1111-1111-111111119012"
+    recipient_id = "22222222-2222-2222-2222-222222221234"
+    monkeypatch.setenv("ENABLE_OBSERVABILITY", "true")
+    instance = object.__new__(sample.GoogleADKAgent)
+    instance.agent_name = "test-agent"
+    instance.model = "test-model"
+    instance.observability_token_resolver = None
+    instance.invoke_agent = AsyncMock(return_value="Reply")
+    context = SimpleNamespace(identity=ClaimsIdentity(
+        {"aud": "33333333-3333-3333-3333-333333333333"}, security_token="validated-turn-token",
+    ), activity=SimpleNamespace(
+        recipient=SimpleNamespace(agentic_app_id=recipient_id, tenant_id=tenant_id),
+        conversation=SimpleNamespace(id="conversation"),
+        from_property=None,
+        id="activity",
+    ))
+    with caplog.at_level(level, logger=sample.__name__):
+        assert asyncio.run(
+            instance.invoke_agent_with_scope("Hello", None, None, context)
+        ) == "Reply"
+    messages = [record.getMessage() for record in caplog.records if record.name == sample.__name__]
+    if level == logging.DEBUG:
+        assert len(messages) == 1
+        assert "***1234" in messages[0]
+        assert "***9012" in messages[0]
+        assert "activity.recipient.agentic_app_id" in messages[0]
+        assert all(value not in messages[0] for value in (recipient_id, tenant_id))
+    else:
+        assert messages == []
+
+
+def test_google_local_template_defaults_to_public_gemini():
+    from dotenv import dotenv_values
+
+    settings = dotenv_values(SAMPLES / "google-adk/sample-agent/.env.template")
+    assert settings["GOOGLE_GENAI_USE_VERTEXAI"] == "FALSE"
+    assert "GOOGLE_APPLICATION_CREDENTIALS" not in settings
 
 
 def test_distro_pipeline_preserves_turn_identity_and_parenting():
