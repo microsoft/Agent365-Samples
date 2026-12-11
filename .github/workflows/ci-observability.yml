@@ -27,6 +27,7 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -e "./python/openai/sample-agent[dev]"
+        pip install -e "./python/google-adk/sample-agent"
         pip install requests
 
     - name: Run observability tests
