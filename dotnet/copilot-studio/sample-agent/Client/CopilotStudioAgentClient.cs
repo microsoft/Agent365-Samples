@@ -27,18 +27,20 @@ namespace Agent365CopilotStudioSampleAgent.Client
     /// </summary>
     public class CopilotStudioAgentClient : ICopilotStudioAgentClient
     {
-        private const string ConversationIdKey = "copilotStudio.conversationId";
+        private readonly string _conversationIdKey;
         private readonly ICopilotClient _client;
         private readonly ILogger _logger;
         private readonly ITurnState _turnState;
         private string _conversationId = string.Empty;
 
-        public CopilotStudioAgentClient(ICopilotClient client, ILogger logger, ITurnState turnState)
+        public CopilotStudioAgentClient(ICopilotClient client, ILogger logger, ITurnState turnState, string userId)
         {
             _client = client;
             _logger = logger;
             _turnState = turnState;
-            _conversationId = turnState.Conversation.GetValue<string?>(ConversationIdKey, () => null) ?? string.Empty;
+            ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+            _conversationIdKey = $"copilotStudio.conversationId:{Uri.EscapeDataString(userId)}";
+            _conversationId = turnState.Conversation.GetValue<string?>(_conversationIdKey, () => null) ?? string.Empty;
         }
 
         /// <summary>
@@ -47,38 +49,49 @@ namespace Agent365CopilotStudioSampleAgent.Client
         public async Task<string> InvokeAgentAsync(string message)
         {
             var responses = new List<string>();
+            var restoredConversation = !string.IsNullOrEmpty(_conversationId);
 
             try
             {
-                // If no conversation started yet, start one
-                if (string.IsNullOrEmpty(_conversationId))
+                for (var attempt = 0; ; attempt++)
                 {
-                    await foreach (var activity in _client.StartConversationAsync(false))
+                    if (string.IsNullOrEmpty(_conversationId))
                     {
-                        if (activity.Conversation?.Id is not null)
+                        await foreach (var activity in _client.StartConversationAsync(false))
                         {
-                            _conversationId = activity.Conversation.Id;
-                            _turnState.Conversation.SetValue(ConversationIdKey, _conversationId);
+                            if (!string.IsNullOrWhiteSpace(activity.Conversation?.Id))
+                            {
+                                _conversationId = activity.Conversation.Id;
+                                _turnState.Conversation.SetValue(_conversationIdKey, _conversationId);
+                            }
+                            if (activity.Type == ActivityTypes.Message && !string.IsNullOrEmpty(activity.Text))
+                            {
+                                responses.Add(activity.Text);
+                            }
                         }
-
                         if (string.IsNullOrWhiteSpace(_conversationId))
                         {
                             throw new InvalidOperationException("Copilot Studio did not return a conversation ID.");
                         }
-
-                        if (activity.Type == ActivityTypes.Message && !string.IsNullOrEmpty(activity.Text))
-                        {
-                            responses.Add(activity.Text);
-                        }
                     }
-                }
 
-                // Ask the question and collect streamed responses
-                await foreach (var activity in _client.AskQuestionAsync(message, _conversationId))
-                {
-                    if (activity.Type == ActivityTypes.Message && !string.IsNullOrEmpty(activity.Text))
+                    try
                     {
-                        responses.Add(activity.Text);
+                        await foreach (var activity in _client.AskQuestionAsync(message, _conversationId))
+                        {
+                            if (activity.Type == ActivityTypes.Message && !string.IsNullOrEmpty(activity.Text))
+                            {
+                                responses.Add(activity.Text);
+                            }
+                        }
+                        break;
+                    }
+                    catch (Exception ex) when (restoredConversation && attempt == 0 && responses.Count == 0
+                        && ex is HttpRequestException or InvalidOperationException)
+                    {
+                        _logger.LogWarning("Restored Copilot Studio conversation failed ({ErrorType}); starting one replacement conversation.", ex.GetType().Name);
+                        _conversationId = string.Empty;
+                        _turnState.Conversation.SetValue(_conversationIdKey, _conversationId);
                     }
                 }
 
@@ -88,7 +101,7 @@ namespace Agent365CopilotStudioSampleAgent.Client
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error sending message to Copilot Studio");
+                _logger.LogError("Copilot Studio request failed ({ErrorType}).", ex.GetType().Name);
                 throw;
             }
         }
@@ -115,10 +128,6 @@ namespace Agent365CopilotStudioSampleAgent.Client
             // Load connection settings from the "CopilotStudio" config section
             var settings = LoadConnectionSettings(configuration);
 
-            logger.LogInformation(
-                "CopilotStudio settings — EnvironmentId: [{EnvironmentId}], SchemaName: [{SchemaName}], Cloud: [{Cloud}], DirectConnectUrl: [{DirectConnectUrl}]",
-                settings.EnvironmentId, settings.SchemaName, settings.Cloud, settings.DirectConnectUrl);
-
             // Create a token provider that acquires tokens via the A365 agentic OBO exchange.
             // This requires testing via A365 Playground (a365 develop-mcp), not the Bot Framework Emulator,
             // because the Playground provides the user token needed for the OBO exchange.
@@ -132,12 +141,14 @@ namespace Agent365CopilotStudioSampleAgent.Client
 
                 throw new InvalidOperationException(
                     "Failed to acquire token for Copilot Studio. " +
-                    "This sample requires testing via A365 Playground (a365 develop-mcp), not the Bot Framework Emulator. " +
-                    "The agentic OBO flow needs a user token that only the Playground provides.");
+                    "Send an authenticated agentic request through the configured Agent 365 channel or A365 Playground. " +
+                    "Plain Agents Playground, WebChat and Bot Framework Emulator requests are not supported.");
             };
 
             var copilotClient = new CopilotClient(settings, httpClientFactory, tokenProvider, logger, "WebClient");
-            return Task.FromResult<ICopilotStudioAgentClient>(new CopilotStudioAgentClient(copilotClient, logger, turnState));
+            var userId = turnContext.Activity.From?.AadObjectId ?? turnContext.Activity.From?.Id;
+            ArgumentException.ThrowIfNullOrWhiteSpace(userId);
+            return Task.FromResult<ICopilotStudioAgentClient>(new CopilotStudioAgentClient(copilotClient, logger, turnState, userId));
         }
 
         private static ConnectionSettings LoadConnectionSettings(IConfiguration configuration)

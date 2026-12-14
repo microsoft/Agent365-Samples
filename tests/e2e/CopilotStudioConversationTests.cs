@@ -24,7 +24,7 @@ public class CopilotStudioConversationTests
         var state = new TurnState(storage);
         await state.LoadStateAsync(context);
         var firstSdk = Sdk(out var first);
-        var firstClient = new CopilotStudioAgentClient(firstSdk, NullLogger.Instance, state);
+        var firstClient = new CopilotStudioAgentClient(firstSdk, NullLogger.Instance, state, "user");
         Assert.Equal("reply", await firstClient.InvokeAgentAsync("first question"));
         Assert.Equal(1, first.Starts);
         await state.SaveStateAsync(context);
@@ -32,7 +32,7 @@ public class CopilotStudioConversationTests
         var nextState = new TurnState(storage);
         await nextState.LoadStateAsync(context);
         var secondSdk = Sdk(out var second);
-        var secondClient = new CopilotStudioAgentClient(secondSdk, NullLogger.Instance, nextState);
+        var secondClient = new CopilotStudioAgentClient(secondSdk, NullLogger.Instance, nextState, "user");
         Assert.Equal("reply", await secondClient.InvokeAgentAsync("follow up"));
         Assert.Equal(0, second.Starts);
         Assert.Equal(first.ConversationId, Assert.Single(second.Questions).ConversationId);
@@ -47,14 +47,14 @@ public class CopilotStudioConversationTests
         var firstState = new TurnState(storage);
         await firstState.LoadStateAsync(firstContext);
         var firstSdk = Sdk(out var first);
-        await new CopilotStudioAgentClient(firstSdk, NullLogger.Instance, firstState).InvokeAgentAsync("first");
+        await new CopilotStudioAgentClient(firstSdk, NullLogger.Instance, firstState, "user").InvokeAgentAsync("first");
         await firstState.SaveStateAsync(firstContext);
 
         using var secondContext = Context("other-upstream");
         var secondState = new TurnState(storage);
         await secondState.LoadStateAsync(secondContext);
         var secondSdk = Sdk(out var second);
-        await new CopilotStudioAgentClient(secondSdk, NullLogger.Instance, secondState).InvokeAgentAsync("second");
+        await new CopilotStudioAgentClient(secondSdk, NullLogger.Instance, secondState, "user").InvokeAgentAsync("second");
         Assert.Equal(1, second.Starts);
         Assert.NotEqual(first.ConversationId, second.ConversationId);
         Assert.Equal(second.ConversationId, Assert.Single(second.Questions).ConversationId);
@@ -70,15 +70,90 @@ public class CopilotStudioConversationTests
         var firstSdk = Sdk(out var first);
         first.FailQuestion = true;
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new CopilotStudioAgentClient(firstSdk, NullLogger.Instance, state).InvokeAgentAsync("first"));
+            new CopilotStudioAgentClient(firstSdk, NullLogger.Instance, state, "user").InvokeAgentAsync("first"));
+        Assert.Equal(1, first.Starts);
+        Assert.Single(first.Questions);
         await state.SaveStateAsync(context);
 
         var nextState = new TurnState(storage);
         await nextState.LoadStateAsync(context);
         var nextSdk = Sdk(out var next);
-        await new CopilotStudioAgentClient(nextSdk, NullLogger.Instance, nextState).InvokeAgentAsync("retry");
+        await new CopilotStudioAgentClient(nextSdk, NullLogger.Instance, nextState, "user").InvokeAgentAsync("retry");
         Assert.Equal(0, next.Starts);
         Assert.Equal(first.ConversationId, Assert.Single(next.Questions).ConversationId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RestoredConversationFailureRetriesOnlyOnce(bool replacementFails)
+    {
+        var storage = new MemoryStorage();
+        using var context = Context("upstream");
+        var state = new TurnState(storage);
+        await state.LoadStateAsync(context);
+        var originalSdk = Sdk(out var original);
+        await new CopilotStudioAgentClient(originalSdk, NullLogger.Instance, state, "user").InvokeAgentAsync("first");
+        var retrySdk = Sdk(out var retry);
+        retry.FailuresRemaining = replacementFails ? 2 : 1;
+        var client = new CopilotStudioAgentClient(retrySdk, NullLogger.Instance, state, "user");
+        if (replacementFails)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => client.InvokeAgentAsync("follow up"));
+        }
+        else
+        {
+            Assert.Equal("reply", await client.InvokeAgentAsync("follow up"));
+        }
+        Assert.Equal(1, retry.Starts);
+        Assert.Equal(2, retry.Questions.Count);
+        Assert.Equal(original.ConversationId, retry.Questions[0].ConversationId);
+        Assert.Equal(retry.ConversationId, retry.Questions[1].ConversationId);
+        await state.SaveStateAsync(context);
+        var restored = new TurnState(storage);
+        await restored.LoadStateAsync(context);
+        var nextSdk = Sdk(out var next);
+        await new CopilotStudioAgentClient(nextSdk, NullLogger.Instance, restored, "user").InvokeAgentAsync("next");
+        Assert.Equal(0, next.Starts);
+        Assert.Equal(retry.ConversationId, Assert.Single(next.Questions).ConversationId);
+    }
+
+    [Fact]
+    public async Task GroupConversationKeepsSeparateSessionsForEachUser()
+    {
+        var storage = new MemoryStorage();
+        using var context = Context("group");
+        var state = new TurnState(storage);
+        await state.LoadStateAsync(context);
+        var firstSdk = Sdk(out var first);
+        await new CopilotStudioAgentClient(firstSdk, NullLogger.Instance, state, "alice").InvokeAgentAsync("alice first");
+        var secondSdk = Sdk(out var second);
+        await new CopilotStudioAgentClient(secondSdk, NullLogger.Instance, state, "bob").InvokeAgentAsync("bob first");
+        Assert.Equal(1, second.Starts);
+        await state.SaveStateAsync(context);
+        var restored = new TurnState(storage);
+        await restored.LoadStateAsync(context);
+        var followupSdk = Sdk(out var followup);
+        await new CopilotStudioAgentClient(followupSdk, NullLogger.Instance, restored, "alice").InvokeAgentAsync("alice again");
+        Assert.Equal(0, followup.Starts);
+        Assert.Equal(first.ConversationId, Assert.Single(followup.Questions).ConversationId);
+        Assert.NotEqual(second.ConversationId, followup.Questions[0].ConversationId);
+    }
+
+    [Fact]
+    public async Task RestoredConversationCancellationDoesNotRetry()
+    {
+        var storage = new MemoryStorage();
+        using var context = Context("upstream");
+        var state = new TurnState(storage);
+        await state.LoadStateAsync(context);
+        await new CopilotStudioAgentClient(Sdk(out _), NullLogger.Instance, state, "user").InvokeAgentAsync("first");
+        var sdk = Sdk(out var proxy);
+        proxy.CancelQuestion = true;
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            new CopilotStudioAgentClient(sdk, NullLogger.Instance, state, "user").InvokeAgentAsync("follow up"));
+        Assert.Equal(0, proxy.Starts);
+        Assert.Single(proxy.Questions);
     }
 
     private static ICopilotClient Sdk(out CopilotProxy proxy)
@@ -112,6 +187,8 @@ public class CopilotStudioConversationTests
         public string ConversationId { get; } = Guid.NewGuid().ToString();
         public int Starts { get; private set; }
         public bool FailQuestion { get; set; }
+        public int FailuresRemaining { get; set; }
+        public bool CancelQuestion { get; set; }
         public List<(string Message, string ConversationId)> Questions { get; } = [];
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
@@ -124,7 +201,11 @@ public class CopilotStudioConversationTests
             if (method?.Name == "AskQuestionAsync")
             {
                 Questions.Add(((string)args![0]!, (string)args[1]!));
-                if (FailQuestion)
+                if (CancelQuestion)
+                {
+                    throw new OperationCanceledException();
+                }
+                if (FailQuestion || FailuresRemaining-- > 0)
                 {
                     throw new InvalidOperationException("Question failed.");
                 }
