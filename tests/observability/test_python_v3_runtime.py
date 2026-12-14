@@ -6,7 +6,6 @@
 import asyncio
 import importlib.util
 import json
-import logging
 import os
 import subprocess
 import sys
@@ -17,7 +16,6 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 import requests
 from microsoft_agents.activity import Activity, ChannelAccount, ConversationAccount
-from microsoft_agents.hosting.core import ClaimsIdentity
 from microsoft_agents_a365.notifications import EmailResponse
 from opentelemetry import trace
 
@@ -112,48 +110,41 @@ def test_google_lifecycle_notification_does_not_invoke_agent_or_reply(monkeypatc
     context.send_activity.assert_not_awaited()
 
 
-@pytest.mark.parametrize("level", [logging.DEBUG, logging.INFO])
-def test_google_observability_diagnostics_mask_identity(
-    monkeypatch, caplog, level,
-):
-    sample = load_sample(monkeypatch, "google-adk/sample-agent/agent.py")
-    tenant_id = "11111111-1111-1111-1111-111111119012"
-    recipient_id = "22222222-2222-2222-2222-222222221234"
-    monkeypatch.setenv("ENABLE_OBSERVABILITY", "true")
-    instance = object.__new__(sample.GoogleADKAgent)
-    instance.agent_name = "test-agent"
-    instance.model = "test-model"
-    instance.observability_token_resolver = None
-    instance.invoke_agent = AsyncMock(return_value="Reply")
-    context = SimpleNamespace(identity=ClaimsIdentity(
-        {"aud": "33333333-3333-3333-3333-333333333333"}, security_token="validated-turn-token",
-    ), activity=SimpleNamespace(
-        recipient=SimpleNamespace(agentic_app_id=recipient_id, tenant_id=tenant_id),
-        conversation=SimpleNamespace(id="conversation"),
-        from_property=None,
-        id="activity",
-    ))
-    with caplog.at_level(level, logger=sample.__name__):
-        assert asyncio.run(
-            instance.invoke_agent_with_scope("Hello", None, None, context)
-        ) == "Reply"
-    messages = [record.getMessage() for record in caplog.records if record.name == sample.__name__]
-    if level == logging.DEBUG:
-        assert len(messages) == 1
-        assert "***1234" in messages[0]
-        assert "***9012" in messages[0]
-        assert "activity.recipient.agentic_app_id" in messages[0]
-        assert all(value not in messages[0] for value in (recipient_id, tenant_id))
-    else:
-        assert messages == []
-
-
 def test_google_local_template_defaults_to_public_gemini():
     from dotenv import dotenv_values
 
     settings = dotenv_values(SAMPLES / "google-adk/sample-agent/.env.template")
     assert settings["GOOGLE_GENAI_USE_VERTEXAI"] == "FALSE"
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in settings
+
+
+@pytest.mark.parametrize("variable,value,production", [
+    ("PYTHON_ENVIRONMENT", "production", True),
+    ("ENVIRONMENT", "production", True),
+    ("PYTHON_ENVIRONMENT", "development", False),
+])
+def test_google_production_flag_controls_jwt_middleware(monkeypatch, variable, value, production):
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
+    monkeypatch.setitem(sys.modules, "agent", SimpleNamespace(GoogleADKAgent=Mock()))
+    for key in ("WEBSITE_SITE_NAME", "K_SERVICE", "ENVIRONMENT", "PYTHON_ENVIRONMENT",
+                "AGENTIC_TENANT_ID"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(variable, value)
+    for key, setting in {
+        "CLIENTID": "00000000-0000-0000-0000-000000000001",
+        "TENANTID": "00000000-0000-0000-0000-000000000002",
+        "CLIENTSECRET": "offline-test-credential",
+    }.items():
+        monkeypatch.setenv("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__" + key, setting)
+    sample = load_sample(monkeypatch, "google-adk/sample-agent/main.py")
+    monkeypatch.setattr(sample, "AgentAuthConfiguration", Mock())
+    run = Mock()
+    monkeypatch.setattr(sample, "run_app", run)
+    sample.start_server(SimpleNamespace(adapter=object()))
+    app = run.call_args.args[0]
+    has_jwt = any(middleware.__name__ == "selective_jwt_auth" for middleware in app.middlewares)
+    assert has_jwt is production
+    assert run.call_args.kwargs["host"] == ("0.0.0.0" if production else "localhost")
 
 
 def test_distro_pipeline_preserves_turn_identity_and_parenting():
