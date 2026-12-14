@@ -34,9 +34,13 @@ builder.UseMicrosoftOpenTelemetry(o =>
 
     if (observabilityTokens is not null)
     {
-        o.Agent365.Exporter.UseS2SEndpoint = true;
-        o.Agent365.Exporter.TokenResolver = observabilityTokens.ResolveAsync;
+        o.Agent365.UseS2SEndpoint = true;
+        o.Agent365.TokenResolver = observabilityTokens.ResolveAsync;
     }
+
+    o.Instrumentation.EnableAspNetCoreInstrumentation = true;
+    o.Instrumentation.EnableHttpClientInstrumentation = true;
+    o.Instrumentation.EnableAzureSdkInstrumentation = true;
 });
 // **********  END Configure A365 Services **********
 

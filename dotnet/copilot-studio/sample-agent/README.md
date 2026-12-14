@@ -51,10 +51,14 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 The agent does **not** call an LLM directly. Instead, it delegates all reasoning to a published Copilot Studio agent via the Power Platform API.
 
-The downstream Copilot Studio conversation ID is stored in the upstream
+The downstream Copilot Studio conversation ID is stored per caller in the upstream
 conversation state and restored into a fresh client on each turn. Follow-up
 messages retain context without reusing a previous turn's authentication closure.
-Separate upstream conversations keep separate downstream sessions. MemoryStorage
+Separate upstream conversations and group-chat users keep separate downstream sessions.
+When a restored session fails before returning any message, the client clears it,
+starts one replacement conversation, and retries once. Cancellation and failures in
+a conversation just started that turn are not retried. Retrying after a partial
+response is also avoided to limit duplicate work. MemoryStorage
 is used for local testing; deployed agents need durable conversation storage to
 retain this mapping across restarts or multiple hosting instances.
 
@@ -318,7 +322,9 @@ else if (turnContext.Activity.Action == InstallationUpdateActionTypes.Remove)
 }
 ```
 
-The handler is registered twice in the constructor — once for agentic (A365 production) requests and once for non-agentic (Agents Playground / WebChat) requests, enabling local testing without a full A365 deployment.
+Install/uninstall handlers support both agentic and local lifecycle events.
+Message invocation is registered only for agentic requests; local lifecycle
+handling does not imply support for unauthenticated Copilot Studio calls.
 
 ## Sending Multiple Messages in Teams
 
@@ -376,6 +382,8 @@ finally
 
 To set up and test this agent, refer to the [Configure Agent Testing](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/testing?tabs=dotnet) guide for complete instructions.
 
+### Local startup check (does not invoke Copilot Studio)
+
 After replacing the non-secret configuration placeholders:
 
 ```powershell
@@ -386,6 +394,20 @@ dotnet run --no-launch-profile -- --environment Development
 The local endpoint is `http://localhost:3978/api/messages`; use
 `http://localhost:3978/api/health` to verify startup. Development disables incoming
 token validation, so do not expose this endpoint publicly.
+
+### Invoke Copilot Studio
+
+Only authenticated **agentic requests** can invoke Copilot Studio in this sample.
+Test through the configured Agent 365 channel (for example Teams/email), or
+an A365 Playground session that supplies the agentic user token and recipient
+identity. Keep production token validation enabled on any publicly reachable
+endpoint, including a dev tunnel.
+
+The standalone Microsoft 365 Agents Playground, WebChat, and Bot Framework
+Emulator do not supply this sample's required agentic exchange context and are
+not end-to-end invocation options. Selecting the `Playground` launch profile
+only changes local configuration; it does not supply a token. The sample has no
+`BEARER_TOKEN` path, no non-agentic OBO handler, and no MCP skip setting.
 
 ## Project Structure
 
@@ -416,7 +438,7 @@ sample-agent/
 | `Microsoft.Agents.Hosting.AspNetCore` | Agent 365 hosting infrastructure |
 | `Microsoft.Agents.Authentication.Msal` | MSAL-based authentication |
 | `Microsoft.Agents.A365.Notifications` | A365 notification support |
-| `Microsoft.OpenTelemetry` | Unified OpenTelemetry distribution and A365 exporter |
+| `Microsoft.OpenTelemetry` | Version 1.2.0; unified OpenTelemetry distribution and A365 exporter |
 | `Azure.Identity` | Managed identity assertions for OBS-only token acquisition |
 
 ## Troubleshooting

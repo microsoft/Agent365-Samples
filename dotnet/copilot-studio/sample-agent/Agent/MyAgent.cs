@@ -64,9 +64,8 @@ namespace Agent365CopilotStudioSampleAgent.Agent
             OnActivity(ActivityTypes.InstallationUpdate, OnInstallationUpdateAsync, isAgenticOnly: true, autoSignInHandlers: agenticHandlers);
             OnActivity(ActivityTypes.InstallationUpdate, OnInstallationUpdateAsync, isAgenticOnly: false);
 
-            // Listen for messages — agentic and non-agentic
+            // Copilot Studio invocation requires the agentic user token exchange.
             OnActivity(ActivityTypes.Message, OnMessageAsync, isAgenticOnly: true, autoSignInHandlers: agenticHandlers);
-            OnActivity(ActivityTypes.Message, OnMessageAsync, isAgenticOnly: false);
         }
 
         protected async Task WelcomeMessageAsync(ITurnContext turnContext, ITurnState turnState, CancellationToken cancellationToken)
@@ -132,17 +131,6 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                 return;
             }
 
-            // Select the appropriate auth handler
-            string? authHandlerName;
-            if (turnContext.IsAgenticRequest())
-            {
-                authHandlerName = AgenticAuthHandlerName;
-            }
-            else
-            {
-                authHandlerName = _configuration.GetValue<string>("AgentApplication:OboAuthHandlerName") ?? AgenticAuthHandlerName;
-            }
-
             await A365OtelWrapper.InvokeObservedAgentOperation(
                 "MessageProcessor",
                 turnContext,
@@ -174,7 +162,7 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                     try
                     {
                         // Create the Copilot Studio client and invoke it
-                        var client = await CreateCopilotStudioClientAsync(turnContext, turnState, authHandlerName ?? string.Empty);
+                        var client = await CreateCopilotStudioClientAsync(turnContext, turnState, AgenticAuthHandlerName ?? string.Empty);
 
                         var response = await InvokeCopilotStudioObservedAsync(client, obs, userText).ConfigureAwait(false);
 
@@ -182,12 +170,16 @@ namespace Agent365CopilotStudioSampleAgent.Agent
 
                         await turnContext.SendActivityAsync(MessageFactory.Text(response), cancellationToken).ConfigureAwait(false);
                     }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
                     catch (Exception ex)
                     {
                         obs.InvokeScope?.RecordError(new InvalidOperationException("Copilot Studio invocation failed."));
-                        _logger.LogError(ex, "Copilot Studio query error");
+                        _logger.LogError("Copilot Studio query failed ({ErrorType}).", ex.GetType().Name);
                         await turnContext.SendActivityAsync(
-                            MessageFactory.Text($"Error communicating with Copilot Studio: {ex.Message}"),
+                            MessageFactory.Text("Unable to process your message with Copilot Studio at this time. Please try again later."),
                             cancellationToken).ConfigureAwait(false);
                     }
                     finally
@@ -312,8 +304,6 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                     providerName: "Microsoft Copilot Studio"),
                 agentDetails: obs.AgentDetails!,
                 userDetails: obs.UserDetails!);
-            // Distro 1.0.1 records the enum as "Chat"; ingestion requires the lowercase operation.
-            System.Diagnostics.Activity.Current?.SetTag("gen_ai.operation.name", "chat");
             inferenceScope.RecordInputMessages(new[] { userText });
 
             var arguments = JsonSerializer.Serialize(new { message = userText });
@@ -328,8 +318,6 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                     endpoint: obs.CopilotStudioEndpoint),
                 agentDetails: obs.AgentDetails!,
                 userDetails: obs.UserDetails!);
-            // Distro 1.0.1 uses the legacy gen_ai.tool.arguments key.
-            System.Diagnostics.Activity.Current?.SetTag("gen_ai.tool.call.arguments", arguments);
 
             try
             {
