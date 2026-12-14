@@ -444,7 +444,7 @@ All configuration is via environment variables (`.env` for local, App Settings f
 | `GOOGLE_CLOUD_PROJECT` | — | GCP project ID (required when `GOOGLE_GENAI_USE_VERTEXAI=TRUE`) |
 | `GOOGLE_CLOUD_LOCATION` | — | GCP region, e.g. `us-central1` (required when `GOOGLE_GENAI_USE_VERTEXAI=TRUE`) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | Optional local service-account key path; leave unset when using Application Default Credentials |
-| `PYTHON_ENVIRONMENT` | `development` | Set to `production` to require JWT validation outside Azure App Service / Cloud Run (`ENVIRONMENT=production` also works) |
+| `ENVIRONMENT` | _(unset)_ | Set to `production` to require JWT validation and bind to `0.0.0.0` outside Azure App Service / Cloud Run; `PYTHON_ENVIRONMENT` does not control server mode |
 | `AUTH_HANDLER_NAME` | _(empty)_ | Empty = anonymous (Playground/local), `AGENTIC` = production |
 | `BEARER_TOKEN` | _(empty)_ | Token for MCP tool access. Get with `a365 develop get-token -o raw` |
 | `AGENTIC_APP_ID` | — | Agent App ID from A365 portal |

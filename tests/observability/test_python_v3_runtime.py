@@ -119,7 +119,7 @@ def test_google_local_template_defaults_to_public_gemini():
 
 
 @pytest.mark.parametrize("variable,value,production", [
-    ("PYTHON_ENVIRONMENT", "production", True),
+    ("PYTHON_ENVIRONMENT", "production", False),
     ("ENVIRONMENT", "production", True),
     ("PYTHON_ENVIRONMENT", "development", False),
 ])
