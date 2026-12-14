@@ -304,6 +304,8 @@ namespace Agent365CopilotStudioSampleAgent.Agent
                     providerName: "Microsoft Copilot Studio"),
                 agentDetails: obs.AgentDetails!,
                 userDetails: obs.UserDetails!);
+            // TODO: Remove after a post-1.2.0 distro emits lowercase chat; the scope regression test verifies this.
+            inferenceScope.SetTagMaybe("gen_ai.operation.name", "chat");
             inferenceScope.RecordInputMessages(new[] { userText });
 
             var arguments = JsonSerializer.Serialize(new { message = userText });
