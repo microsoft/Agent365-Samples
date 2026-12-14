@@ -4,8 +4,7 @@
       "commandName": "Project",
       "launchBrowser": false,
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development",
-        "SKIP_TOOLING_ON_ERRORS": "true"
+        "ASPNETCORE_ENVIRONMENT": "Development"
       },
       "applicationUrl": "http://localhost:3978"
     },
@@ -13,9 +12,7 @@
       "commandName": "Project",
       "launchBrowser": false,
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Playground",
-        "BEARER_TOKEN": "<your-bearer-token-from-a365-playground>",
-        "SKIP_TOOLING_ON_ERRORS": "true"
+        "ASPNETCORE_ENVIRONMENT": "Playground"
       },
       "applicationUrl": "http://localhost:3978"
     }
