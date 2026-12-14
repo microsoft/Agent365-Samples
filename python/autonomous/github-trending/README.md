@@ -21,7 +21,7 @@ Every 60 seconds, the agent:
 3. The model summarizes the results into a readable digest
 4. The digest is logged to the console
 
-All operations are **manually instrumented** with Agent 365 observability using the A365 Observability SDK tracing scopes (`InvokeAgentScope`, `InferenceScope`, `ExecuteToolScope`). This makes it a useful reference for instrumenting any non-interactive or custom agent loop.
+All operations are **manually instrumented** with Agent 365 observability using the Microsoft OpenTelemetry distro 1.6.0 tracing scopes (`InvokeAgentScope`, `InferenceScope`, `ExecuteToolScope`). This makes it a useful reference for instrumenting any non-interactive or custom agent loop.
 
 For comprehensive documentation, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
 
@@ -40,7 +40,7 @@ For comprehensive documentation, visit the [Microsoft Agent 365 Developer Docume
 
 - Python 3.11 or higher
 - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
-- [Agent 365 CLI](https://learn.microsoft.com/microsoft-agent-365/developer/agent-365-cli) (install: `dotnet tool install --global Microsoft.Agents.A365.DevTools.Cli --prerelease`)
+- [Agent 365 CLI](https://learn.microsoft.com/microsoft-agent-365/developer/agent-365-cli) (install: `dotnet tool install --global Microsoft.Agents.A365.DevTools.Cli`)
 - An Azure OpenAI resource with a deployed model (e.g., `gpt-4o`)
 - An Entra tenant with at minimum the **Agent ID Developer** role
 
@@ -88,7 +88,7 @@ cp .env.template .env
 | `AGENT365_AGENT_DESCRIPTION` | CLI | Agent description shown in traces |
 | `AGENT365_USE_MANAGED_IDENTITY` | Manual | `true` for production (MSI), `false` for local dev |
 | `ENABLE_A365_OBSERVABILITY_EXPORTER` | Manual | `true` to enable the A365 span exporter. Required for exporting traces to the A365 observability endpoint. |
-| `ENABLE_A365_OBSERVABILITY` | Manual | `true` to enable SDK scope spans (`InvokeAgentScope`, `InferenceScope`, `ExecuteToolScope`). Required for the Python SDK. |
+| `ENABLE_A365_OBSERVABILITY` | Manual | `true` to enable SDK scope spans (`InvokeAgentScope`, `InferenceScope`, `ExecuteToolScope`). An explicit false disables manual scopes. |
 
 ### GitHub Trending Configuration
 
@@ -188,7 +188,7 @@ Production (MSI):
       -> Observability API token
 ```
 
-The token is refreshed every 50 minutes and cached in `token_cache.py`.
+Only when export is enabled, the token is refreshed every 50 minutes and cached in `token_cache.py`.
 
 For more details, see [Agent observability — Microsoft Learn](https://learn.microsoft.com/microsoft-agent-365/developer/observability).
 
@@ -197,8 +197,9 @@ For more details, see [Agent observability — Microsoft Learn](https://learn.mi
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-Samples/issues) section
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
 - **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
-- **Security**: For security issues, please see [SECURITY.md](../../../../SECURITY.md)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing
 
@@ -222,4 +223,4 @@ Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 
-Licensed under the MIT License — see the [LICENSE](../../../../LICENSE.md) file for details.
+Licensed under the MIT License — see the [LICENSE](../../../LICENSE.md) file for details.

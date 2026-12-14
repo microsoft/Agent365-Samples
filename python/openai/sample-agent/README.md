@@ -19,15 +19,16 @@ This sample demonstrates how to build an agent using OpenAI in Python with the M
 - **Tools**: Model Context Protocol tools for building advanced agent solutions
 - **Hosting Patterns**: Hosting with Microsoft 365 Agents SDK
 
-This sample uses the following Microsoft Agents and Agent 365 packages:
+Agent 365 notifications and tooling target SDK **3.0.0**. Tracing is provided separately by the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`microsoft-opentelemetry` 1.6.0). The exporter uses app-only S2S authentication and does not persist failed spans to disk.
+
+This sample uses the following packages:
 
 - [microsoft-agents-activity · PyPI](https://pypi.org/project/microsoft-agents-activity/)
 - [microsoft-agents-authentication-msal · PyPI](https://pypi.org/project/microsoft-agents-authentication-msal/)
 - [microsoft-agents-hosting-aiohttp · PyPI](https://pypi.org/project/microsoft-agents-hosting-aiohttp/)
 - [microsoft-agents-hosting-core · PyPI](https://pypi.org/project/microsoft-agents-hosting-core/)
 - [microsoft-agents-a365-notifications · PyPI](https://pypi.org/project/microsoft-agents-a365-notifications/)
-- [microsoft-agents-a365-observability-core · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-core/)
-- [microsoft-agents-a365-observability-extensions-openai · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-extensions-openai/)
+- [microsoft-opentelemetry · PyPI](https://pypi.org/project/microsoft-opentelemetry/)
 - [microsoft-agents-a365-tooling · PyPI](https://pypi.org/project/microsoft-agents-a365-tooling/)
 - [microsoft-agents-a365-tooling-extensions-openai · PyPI](https://pypi.org/project/microsoft-agents-a365-tooling-extensions-openai/)
 
@@ -59,6 +60,8 @@ Set up the Python virtual environment manually before running the agent or deplo
    - macOS/Linux: `source .venv/bin/activate`
 
 ## Observability S2S export
+
+This sample does not also send traces to an OTLP collector. If the process inherits `OTEL_EXPORTER_OTLP_ENDPOINT` or a signal-specific `OTEL_EXPORTER_OTLP_*_ENDPOINT`, unset it before starting this sample. For an intentional collector destination, use the [OTLP sample](../../observability-with-otlp).
 
 A365 export is disabled by default. To send traces to Agent 365, set the dedicated OBS credentials and enable the exporter:
 
@@ -181,8 +184,9 @@ For a detailed explanation of the agent code and implementation, see the [Agent 
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-python/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
-- **Security**: For security issues, please see [SECURITY.md](SECURITY.md)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing
 
@@ -207,4 +211,4 @@ Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 
-Licensed under the MIT License - see the [LICENSE](LICENSE.md) file for details.
+Licensed under the MIT License - see the [LICENSE](../../../LICENSE.md) file for details.

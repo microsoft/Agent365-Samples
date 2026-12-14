@@ -9,9 +9,9 @@ import {
   InferenceScope,
   InvokeAgentScope,
   InvokeAgentScopeDetails,
-  Request,
+  A365Request,
   UserDetails,
-} from "@microsoft/agents-a365-observability";
+} from "@microsoft/opentelemetry";
 import { Activity, ActivityTypes } from "@microsoft/agents-activity";
 import {
   AgentApplication,
@@ -129,7 +129,7 @@ export class A365Agent extends AgentApplication<ApplicationTurnState> {
     turnContext: TurnContext,
     invokeAgentScope: InvokeAgentScope,
     agentDetails: AgentDetails,
-    request: Request,
+    request: A365Request,
     userDetails: UserDetails
   ): Promise<void> {
     if (!this.isApplicationInstalled) {

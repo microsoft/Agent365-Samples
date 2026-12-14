@@ -9,7 +9,7 @@ from google.adk.agents import Agent
 
 from mcp_tool_registration_service import McpToolRegistrationService
 
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import (
+from microsoft.opentelemetry.a365.core import (
     BaggageBuilder,
 )
 

@@ -436,7 +436,8 @@ public class ComputerUseOrchestrator
 
             Set sessionProperties to an object containing ONLY session settings explicitly
             requested in the latest userMessage: displayWidth and displayHeight as positive
-            integers, browserMode as "chromium" or "legacy", mcpProtocolVersion as "1.0" or "2.0",
+            integers, idleTimeoutMinutes as positive Int32 whole minutes, browserMode as
+            "chromium" or "legacy", mcpProtocolVersion as "1.0" or "2.0",
             and poolId as an assigned pool ID
             string containing a non-whitespace character and at most 256 characters.
             Omit unspecified properties;
@@ -459,6 +460,14 @@ public class ComputerUseOrchestrator
             a reference to the session API version, or a question about MCP.
             MCP 2.0 does not support legacy browser mode. Preserve both requested settings so the
             host rejects that combination; never silently change the protocol or browser.
+            An explicit request to start/use a W365 session with a 30-minute idle timeout means
+            sessionProperties {"idleTimeoutMinutes":30}. Convert explicit durations exactly to
+            whole minutes: a 1 hour 30 minute idle timeout means idleTimeoutMinutes 90.
+            Do not round fractional minutes, clamp values, or impose a business upper limit;
+            W365 enforces its maximum. Values must be between 1 and 2147483647 inclusive.
+            The idle timeout does not imply a sessionKind, pool, or MCP protocol version.
+            Omit idleTimeoutMinutes unless explicitly requested for session startup; task
+            durations, waits, sign-in timeouts, and questions about idle timeouts are not settings.
             Do not infer settings from pendingTask, incidental numbers, quoted examples,
             comparison questions, resizing an application window, or simply opening a browser.
             Never turn "open Chrome" into a session browserMode request. Do not invent defaults,
@@ -513,7 +522,7 @@ public class ComputerUseOrchestrator
         {
             _logger.LogWarning(ex, "Chat intent classification failed; no W365 session will be started for this turn.");
             throw new InvalidOperationException(
-                "I couldn't determine the desktop request and session options reliably. Please retry with explicit options: local, human, or agentic session kind; positive-integer displayWidth/displayHeight; chromium or legacy browserMode; MCP protocol 1.0 or 2.0 (2.0 cannot use legacy browser mode); and, optionally, a nonblank poolId of at most 256 characters with an explicit session kind. No W365 session was started for this turn.", ex);
+                "I couldn't determine the desktop request and session options reliably. Please retry with explicit options: local, human, or agentic session kind; positive-integer displayWidth/displayHeight; idleTimeoutMinutes in positive Int32 whole minutes (W365 enforces the maximum timeout); chromium or legacy browserMode; MCP protocol 1.0 or 2.0 (2.0 cannot use legacy browser mode); and, optionally, a nonblank poolId of at most 256 characters with an explicit session kind. No W365 session was started for this turn.", ex);
         }
     }
 
@@ -614,7 +623,7 @@ public class ComputerUseOrchestrator
                         || !string.IsNullOrWhiteSpace(prestartedW365SessionId)
                         || TryExtractSessionId(userMessage, out _)))
                 {
-                    return "A W365 session is already active or selected. Its session options cannot be changed. End that session first, then request a new session with the desired kind, display dimensions, browser mode, pool ID, or MCP protocol version.";
+                    return "A W365 session is already active or selected. Its session options cannot be changed. End that session first, then request a new session with the desired kind, display dimensions, idle timeout, browser mode, pool ID, or MCP protocol version.";
                 }
                 if (session.HumanOwner != null)
                 {

@@ -53,28 +53,12 @@ if (!PERSISTENCE_DISABLED) {
 
 /** All live instances, so we can flush every one on process exit. */
 const allInstances = new Set<PersistentMap<unknown>>();
-let shutdownWired = false;
 
-function wireShutdownOnce(): void {
-  if (shutdownWired) return;
-  shutdownWired = true;
-
-  // `exit` fires synchronously for any process termination that Node can
-  // still see (natural exit, process.exit, uncaught exception). Perfect
-  // hook for a synchronous flush.
-  process.on('exit', () => {
+if (!PERSISTENCE_DISABLED) {
+  // The host owns SIGINT/SIGTERM. Flush after it closes HTTP and drains telemetry.
+  process.once('exit', () => {
     for (const m of allInstances) m.flushSync();
   });
-
-  // SIGINT (Ctrl+C, nodemon restart) and SIGTERM (App Service shutdown)
-  // don't fire `exit` automatically — we need to translate them.
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-    process.on(sig, () => {
-      for (const m of allInstances) m.flushSync();
-      // Exit with 0 so nodemon doesn't consider it a crash.
-      process.exit(0);
-    });
-  }
 }
 
 export interface PersistentMapOptions<V> {
@@ -116,7 +100,6 @@ export class PersistentMap<V> extends Map<string, V> {
     if (!PERSISTENCE_DISABLED) {
       this.hydrate(opts.keepOnHydrate);
       allInstances.add(this as PersistentMap<unknown>);
-      wireShutdownOnce();
     } else {
       console.log(
         `[persistentMap] STATE_BACKEND=null — "${opts.file}" runs in-memory only`

@@ -38,6 +38,7 @@ useMicrosoftOpenTelemetry({
     // Every auth mode exports over the S2S route with an app-only token for the exporting
     // agent identity. The S2S route rejects delegated (OBO / Agentic User) tokens.
     useS2SEndpoint: true,
+    durableDelivery: { enabled: false },
     tokenResolver: appTokenResolver,
   },
   // OpenAI Agents SDK auto-instrumentation is ON by default — do not call a manual instrumentor.

@@ -8,27 +8,30 @@ const sampleRequire = createRequire(path.resolve(
   __dirname, '../../../nodejs/openai/sample-agent/package.json',
 ));
 
+// This fixture constructs its own in-memory pipeline, not the sample bootstrap.
+process.env.MICROSOFT_OTEL_SDKSTATS_DISABLED = 'true';
+for (const key of ['ENDPOINT', 'TRACES_ENDPOINT', 'METRICS_ENDPOINT', 'LOGS_ENDPOINT']) {
+  delete process.env[`OTEL_EXPORTER_OTLP_${key}`];
+}
+process.env.OTEL_TRACES_SAMPLER = 'always_on';
 global.fetch = async () => { throw new Error('Unexpected network request in offline tracing test'); };
 
-const { trace, context } = sampleRequire('@opentelemetry/api');
 const {
-  BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor,
+  InMemorySpanExporter, SimpleSpanProcessor,
 } = sampleRequire('@opentelemetry/sdk-trace-base');
-const { AsyncLocalStorageContextManager } = sampleRequire('@opentelemetry/context-async-hooks');
-const { ObservabilityManager } = sampleRequire('@microsoft/agents-a365-observability');
-const { OpenAIAgentsTraceInstrumentor } = sampleRequire('@microsoft/agents-a365-observability-extensions-openai');
-const { Agent, Runner, OpenAIProvider } = sampleRequire('@openai/agents');
-const OpenAI = sampleRequire('openai');
+const { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } = sampleRequire('@microsoft/opentelemetry');
 
 async function main() {
   const memory = new InMemorySpanExporter();
-  const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(memory)] });
-  const contextManager = new AsyncLocalStorageContextManager().enable();
-  assert.equal(context.setGlobalContextManager(contextManager), true);
-  assert.equal(trace.setGlobalTracerProvider(provider), true);
-  ObservabilityManager.configure(builder => builder.withService('offline-openai-tracing'));
-  const instrumentor = new OpenAIAgentsTraceInstrumentor({ enabled: false });
-  instrumentor.enable();
+  useMicrosoftOpenTelemetry({
+    azureMonitor: { enabled: false },
+    a365: { enabled: true, enableObservabilityExporter: false },
+    enableConsoleExporters: false,
+    instrumentationOptions: { openaiAgents: { enabled: true } },
+    spanProcessors: [new SimpleSpanProcessor(memory)],
+  });
+  const { Agent, Runner, OpenAIProvider } = sampleRequire('@openai/agents');
+  const OpenAI = sampleRequire('openai');
   let modelCalls = 0;
   const client = new OpenAI({
     apiKey: 'offline-placeholder',
@@ -62,19 +65,13 @@ async function main() {
     const result = await runner.run(agent, 'What is 2 plus 2?');
     assert.equal(result.finalOutput, '4');
     assert.equal(modelCalls, 1);
-    await provider.forceFlush();
     const operations = memory.getFinishedSpans().map(span => span.attributes['gen_ai.operation.name']);
     assert.ok(operations.includes('invoke_agent'), `Missing agent span: ${JSON.stringify(operations)}`);
     assert.ok(operations.includes('chat'), `Missing inference span: ${JSON.stringify(operations)}`);
     console.log(JSON.stringify({ modelCalls, operations }));
   } finally {
-    instrumentor.disable();
     await modelProvider.close();
-    await provider.shutdown();
-    await ObservabilityManager.shutdown();
-    contextManager.disable();
-    context.disable();
-    trace.disable();
+    await shutdownMicrosoftOpenTelemetry();
   }
 }
 

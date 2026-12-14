@@ -20,8 +20,8 @@ import {
   InferenceOperationType,
   AgentDetails,
   InferenceDetails,
-  Request,
-} from '@microsoft/agents-a365-observability';
+  A365Request,
+} from '@microsoft/opentelemetry';
 
 // Configure OpenAI/Azure OpenAI client before any agent operations
 configureOpenAIClient();
@@ -112,7 +112,7 @@ class OpenAIClient implements Client {
       providerName: 'openai',
     };
 
-    const request: Request = {
+    const request: A365Request = {
       conversationId: this.turnContext.activity.conversation?.id,
     };
 

@@ -38,11 +38,11 @@ from microsoft_agents.hosting.core import (
     TurnContext,
     TurnState,
 )
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
-from microsoft_agents_a365.observability.core import InvokeAgentScope
-from microsoft_agents_a365.observability.core.config import configure as configure_observability
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import Agent365ExporterOptions
-from observability_token_service import create_observability_token_resolver
+from microsoft.opentelemetry.a365.core import BaggageBuilder
+from microsoft.opentelemetry.a365.core import InvokeAgentScope, InvokeAgentScopeDetails
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from opentelemetry.sdk.resources import Resource
+from observability_token_service import create_observability_token_resolver, prepare_trace_export
 
 # Notifications imports
 from microsoft_agents_a365.notifications.agent_notification import (
@@ -54,9 +54,8 @@ from microsoft_agents_a365.notifications import EmailResponse, NotificationTypes
 
 from turn_context_utils import (
     extract_turn_context_details,
-    create_invoke_agent_details,
+    create_agent_details,
     create_caller_details,
-    create_tenant_details,
     create_request,
 )
 from constants import DEFAULT_SERVICE_NAME, DEFAULT_SERVICE_NAMESPACE
@@ -69,7 +68,7 @@ ms_agents_logger.addHandler(logging.StreamHandler())
 ms_agents_logger.setLevel(logging.INFO)
 
 # Enable observability SDK logging to see exporter warnings
-observability_logger = logging.getLogger("microsoft_agents_a365.observability")
+observability_logger = logging.getLogger("microsoft.opentelemetry")
 observability_logger.setLevel(logging.INFO)
 
 logger = logging.getLogger(__name__)
@@ -204,7 +203,7 @@ class GenericAgentHost:
                 # Extract context from turn using shared utility
                 ctx_details = extract_turn_context_details(context)
 
-                with BaggageBuilder().tenant_id(ctx_details.tenant_id).agent_id(ctx_details.agent_id).correlation_id(ctx_details.correlation_id).build():
+                with BaggageBuilder().tenant_id(ctx_details.tenant_id).agent_id(ctx_details.agent_id).custom_attribute("sample.correlation_id", ctx_details.correlation_id).build():
                     if not self.agent_instance:
                         error_msg = "ERROR Sorry, the agent is not available."
                         logger.error(error_msg)
@@ -237,15 +236,14 @@ class GenericAgentHost:
                     typing_task = asyncio.create_task(_typing_loop())
                     try:
                         # Create observability details using shared utility
-                        invoke_details = create_invoke_agent_details(ctx_details, "AI agent powered by CrewAI framework")
+                        agent_details = create_agent_details(ctx_details)
                         caller_details = create_caller_details(ctx_details)
-                        tenant_details = create_tenant_details(ctx_details)
                         request = create_request(ctx_details, user_message)
 
                         # Wrap the agent invocation with InvokeAgentScope
                         with InvokeAgentScope.start(
-                            invoke_agent_details=invoke_details,
-                            tenant_details=tenant_details,
+                            scope_details=InvokeAgentScopeDetails(),
+                            agent_details=agent_details,
                             request=request,
                             caller_details=caller_details,
                         ) as invoke_scope:
@@ -544,7 +542,7 @@ class GenericAgentHost:
         return bool(client_id and tenant_id and client_secret)
 
 
-def create_and_run_host(agent_class: type[AgentInterface], *agent_args, **agent_kwargs):
+def create_and_run_host(agent_class: type[AgentInterface], *agent_args, observability_configured=False, **agent_kwargs):
     """Convenience function to create and run a generic agent host."""
     if not check_agent_inheritance(agent_class):
         raise TypeError(f"Agent class {agent_class.__name__} must inherit from AgentInterface")
@@ -553,48 +551,26 @@ def create_and_run_host(agent_class: type[AgentInterface], *agent_args, **agent_
     # Note: Early configuration in start_with_generic_host.py is preferred to avoid
     # CrewAI's TracerProvider being set up before ours
     enable_observability = os.getenv("ENABLE_OBSERVABILITY", "true").lower() in ("true", "1", "yes")
-    if enable_observability:
+    if enable_observability and not observability_configured:
+        prepare_trace_export()
         token_resolver = create_observability_token_resolver()
-        from opentelemetry import trace as otel_trace
-        existing_provider = otel_trace.get_tracer_provider()
-        provider_type = type(existing_provider).__name__
-        
-        # Check if observability was already configured with our service name
-        is_already_configured = False
-        if hasattr(existing_provider, 'resource'):
-            resource_attrs = dict(existing_provider.resource.attributes)
-            service_name = resource_attrs.get('service.name', '')
-            # If service name contains our identifier, skip reconfiguration
-            if DEFAULT_SERVICE_NAME.split('-')[0] in service_name.lower() or 'agent365' in service_name.lower():
-                is_already_configured = True
-                logger.info(f"✅ Observability already configured: {service_name}")
-        
-        if not is_already_configured:
-            service_name = os.getenv("OBSERVABILITY_SERVICE_NAME", DEFAULT_SERVICE_NAME)
-            service_namespace = os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", DEFAULT_SERVICE_NAMESPACE)
-            
-            try:
-                logger.info(f"🔍 Existing TracerProvider: {provider_type}")
-                if hasattr(existing_provider, 'resource'):
-                    logger.info(f"🔍 Existing resource: {existing_provider.resource.attributes}")
-                
-                configure_observability(
-                    service_name=service_name,
-                    service_namespace=service_namespace,
-                    exporter_options=Agent365ExporterOptions(
-                        use_s2s_endpoint=True,
-                        token_resolver=token_resolver,
-                        cluster_category=os.getenv("PYTHON_ENVIRONMENT", "development"),
-                    ),
-                )
-                print("✅ Observability configured")
-                logger.info(f"✅ Observability configured: {service_name} ({service_namespace})")
-            except Exception as e:
-                print(f"⚠️ Failed to configure observability: {e}")
-                logger.warning(f"⚠️ Failed to configure observability: {e}")
-    else:
-        print("ℹ️ Observability disabled (ENABLE_OBSERVABILITY=false)")
-        logger.info("ℹ️ Observability disabled (ENABLE_OBSERVABILITY=false)")
+        service_name = os.getenv("OBSERVABILITY_SERVICE_NAME", DEFAULT_SERVICE_NAME)
+        service_namespace = os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", DEFAULT_SERVICE_NAMESPACE)
+        use_microsoft_opentelemetry(
+            enable_a365=True,
+            a365_use_s2s_endpoint=True,
+            a365_token_resolver=token_resolver,
+            a365_exporter_disable_offline_storage=True,
+            instrumentation_options={"openai_agents": {"enabled": False}},
+            enable_console=token_resolver is None,
+            disable_logging=True,
+            disable_metrics=True,
+            a365_cluster_category=os.getenv("PYTHON_ENVIRONMENT", "development"),
+            resource=Resource.create({
+                "service.name": service_name,
+                "service.namespace": service_namespace,
+            }),
+        )
 
     host = GenericAgentHost(agent_class, *agent_args, **agent_kwargs)
     auth_config = host.create_auth_configuration()

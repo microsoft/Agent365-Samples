@@ -43,7 +43,7 @@ This sample demonstrates an agent built using the official OpenAI Agents SDK for
 │                    OpenAIAgentWithMCP                            │
 │  ┌─────────────────────────────────────────────────────────────┐│
 │  │                   Observability                              ││
-│  │  configure() → OpenAIAgentsTraceInstrumentor().instrument() ││
+│  │  use_microsoft_opentelemetry() (automatic instrumentation) ││
 │  └─────────────────────────────────────────────────────────────┘│
 │  ┌─────────────────────────────────────────────────────────────┐│
 │  │                    LLM Client                                ││
@@ -99,7 +99,7 @@ Configuration for bearer token and auth handler settings.
    │
 5. OpenAIAgentWithMCP.process_user_message()
    │
-   ├── 6. setup_mcp_servers()
+   ├── 6. turn_agent(...)
    │       ├── Bearer token path (development)
    │       ├── Auth handler path (production)
    │       └── No auth fallback (bare LLM)
@@ -111,28 +111,11 @@ Configuration for bearer token and auth handler settings.
 ## Tool Integration
 
 ### MCP Server Setup
+The OpenAI sample creates a new MCP registration service and agent clone for each turn. The same turn's agent is used for model calls and notification replies. This prevents one user's tool connections being used by another; cleanup runs even if the request fails.
+
 ```python
-async def setup_mcp_servers(self, auth, auth_handler_name, context):
-    # Priority 1: Bearer token (development)
-    if self.auth_options.bearer_token:
-        self.agent = await self.tool_service.add_tool_servers_to_agent(
-            agent=self.agent,
-            auth=auth,
-            auth_handler_name=auth_handler_name,
-            context=context,
-            auth_token=self.auth_options.bearer_token,
-        )
-    # Priority 2: Auth handler (production)
-    elif auth_handler_name:
-        self.agent = await self.tool_service.add_tool_servers_to_agent(
-            agent=self.agent,
-            auth=auth,
-            auth_handler_name=auth_handler_name,
-            context=context,
-        )
-    # Priority 3: No auth - bare LLM
-    else:
-        logger.warning("No auth - running without MCP tools")
+async with self.turn_agent(auth, auth_handler_name, context, display_name) as agent:
+    result = await Runner.run(starting_agent=agent, input=message, context=context)
 ```
 
 ## Configuration
@@ -165,23 +148,17 @@ SKIP_TOOLING_ON_ERRORS=true
 
 ### Setup Pattern
 ```python
-def _setup_observability(self):
-    from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import Agent365ExporterOptions
-    from observability_token_service import create_observability_token_resolver
-    self.token_resolver = create_observability_token_resolver()
-    # Step 1: Configure Agent 365 Observability
-    status = configure(
-        service_name=os.getenv("OBSERVABILITY_SERVICE_NAME"),
-        service_namespace=os.getenv("OBSERVABILITY_SERVICE_NAMESPACE"),
-        exporter_options=Agent365ExporterOptions(
-            use_s2s_endpoint=True,
-            token_resolver=self.token_resolver,
-        ),
-    )
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from observability_token_service import create_observability_token_resolver
 
-    # Step 2: Enable OpenAI Agents instrumentation
-    OpenAIAgentsTraceInstrumentor().instrument()
-
+token_resolver = create_observability_token_resolver()
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_use_s2s_endpoint=True,
+    a365_token_resolver=token_resolver,
+    a365_exporter_disable_offline_storage=True,
+    enable_console=token_resolver is None,
+)
 ```
 
 ## Authentication Flow
@@ -233,10 +210,9 @@ CRITICAL SECURITY RULES:
 dependencies = [
     "microsoft-agents-hosting-aiohttp>=0.0.1",
     "microsoft-agents-hosting-core>=0.0.1",
-    "microsoft_agents_a365_observability_core>=0.0.1",
-    "microsoft_agents_a365_observability_extensions_openai>=0.0.1",
-    "microsoft_agents_a365_tooling_core>=0.0.1",
-    "microsoft_agents_a365_tooling_extensions_openai>=0.0.1",
+    "microsoft-opentelemetry==1.6.0",
+    "microsoft-agents-a365-tooling==3.0.0",
+    "microsoft-agents-a365-tooling-extensions-openai==3.0.0",
     "openai-agents>=0.0.1",
     "python-dotenv>=1.0.0",
 ]

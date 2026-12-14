@@ -34,6 +34,24 @@ class ObservabilityTokenError(RuntimeError):
     """No usable app-only OBS token could be acquired."""
 
 
+def prepare_trace_export(*, allow_otlp=False):
+    """Keep these trace-only samples from enabling unrelated network exporters."""
+    # The distro starts SDKStats and its remote configuration independently of A365.
+    os.environ.setdefault("MICROSOFT_OTEL_SDKSTATS_DISABLED", "true")
+    os.environ.setdefault("APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED", "true")
+    endpoints = [name for name in (
+        "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+    ) if os.getenv(name)]
+    if endpoints and not allow_otlp:
+        raise ObservabilityConfigurationError(
+            "This sample does not export to an OTLP collector. Unset " + ", ".join(endpoints)
+            + " for this process, or use the observability-with-otlp sample."
+        )
+    if endpoints and not any(name in endpoints for name in ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")):
+        raise ObservabilityConfigurationError("A trace or shared OTLP endpoint is required for trace export.")
+
+
 def _guid(value, setting):
     try:
         identifier = UUID(value)
@@ -258,7 +276,7 @@ class ObservabilityTokenResolver:
 def create_observability_token_resolver(*, enabled=None):
     """Validate config at startup; acquire only when the exporter needs a token."""
     if enabled is None:
-        enabled = os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false").lower() in (
+        enabled = os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false").strip().lower() in (
             "true", "1", "yes", "on",
         )
     return ObservabilityTokenResolver.from_environment() if enabled else None

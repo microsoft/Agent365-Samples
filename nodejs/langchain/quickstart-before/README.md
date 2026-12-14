@@ -9,7 +9,7 @@ Please refer to this [quickstart guide](https://learn.microsoft.com/microsoft-ag
 
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 22+
 - LangChain
 - Agents SDK
 
@@ -102,6 +102,12 @@ For detailed information about this sample, please refer to:
 - [LangChain Agent SDK Documentation](https://docs.langchain.com/oss/javascript/langchain/overview)
 - [Microsoft 365 Agents SDK](https://github.com/microsoft/Agents-for-js/tree/main)
 - [Model Context Protocol (MCP)](https://github.com/modelcontextprotocol/typescript-sdk/tree/main)
+
+## Support
+
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## 🤝 Contributing
 

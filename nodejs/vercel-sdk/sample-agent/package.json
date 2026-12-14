@@ -20,12 +20,11 @@
   "license": "MIT",
   "dependencies": {
     "@ai-sdk/anthropic": "^2.0.31",
-    "@microsoft/agents-a365-notifications": "2.0.0",
-    "@microsoft/agents-a365-observability": "2.0.0",
-    "@microsoft/agents-a365-runtime": "2.0.0",
-    "@microsoft/agents-a365-tooling": "2.0.0",
+    "@microsoft/agents-a365-notifications": "3.0.0",
     "@microsoft/agents-activity": "^1.1.0-alpha.85",
     "@microsoft/agents-hosting": "^1.1.0-alpha.85",
+    "@microsoft/opentelemetry": "1.6.0",
+    "@opentelemetry/resources": "^2.10.0",
     "ai": "^5.0.72",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
@@ -40,6 +39,10 @@
     "@microsoft/m365agentsplayground": "^0.2.16",
     "@types/express": "^5.0.6",
     "nodemon": "^3.1.10",
-    "ts-node": "^10.9.2"
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.2"
+  },
+  "engines": {
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
   }
 }

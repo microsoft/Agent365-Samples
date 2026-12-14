@@ -1,6 +1,6 @@
 <!--
 ---
-name: "Observability — Agent 365 SDK with LangGraph"
+name: "Observability — LangGraph with the Microsoft OpenTelemetry distro"
 page_type: sample
 languages:
 - python
@@ -10,25 +10,15 @@ description: "Add Agent 365 observability to a Python LangGraph agent while pres
 ---
 -->
 
-# Observability — Agent 365 SDK with LangGraph
+# Observability — LangGraph with the Microsoft OpenTelemetry distro
 
-This sample shows how to add the Microsoft Agent 365 Python SDK to a [LangGraph](https://langchain-ai.github.io/langgraph/) agent that **already** uses OpenTelemetry. After running this, both your existing exporter and the Agent 365 backend receive every span produced by the agent.
-
-This sample uses the following Agent 365 packages:
-
-- [microsoft-agents-a365-observability-core · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-core/)
-- [microsoft-agents-a365-observability-extensions-langchain · PyPI](https://pypi.org/project/microsoft-agents-a365-observability-extensions-langchain/)
-
-The structure mirrors Google Cloud's [LangGraph + OpenTelemetry reference sample](https://docs.cloud.google.com/stackdriver/docs/instrumentation/ai-agent-langgraph): an OTel TracerProvider is set up first, an auto-instrumentor handles the LLM and tool spans, and a manual top-level span wraps `agent.invoke(...)` so the trace tree has a clear "agent run" root.
-
-> This is **not** a from-scratch tracing setup. For a full agent host with Microsoft 365 Agents SDK, see the [`python/openai/sample-agent`](../openai/sample-agent) sample.
+This sample uses the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry) (`microsoft-opentelemetry` 1.6.0) to configure one tracer provider. It sends traces to the console or an OTLP collector and can export eligible spans separately to Agent 365.
 
 ## Demonstrates
 
-- The recommended init order: existing OTel → Agent 365 `configure()` → LangChain instrumentor.
-- Auto-instrumentation via `microsoft-agents-a365-observability-extensions-langchain` — every LangChain LLM and tool callback emits an OTel span automatically; no per-call wrapping in the agent body.
-- A manual `InvokeAgentScope` around `agent.invoke(...)` for the top-level `invoke_agent <agent_name>` span (the Agent 365 equivalent of Google's `tracer.start_as_current_span("invoke agent")`).
-- Default `ConsoleSpanExporter` for zero external setup, with a one-line swap to OTLP/gRPC for real backends (including Google Cloud Trace).
+- Configure the distro before creating the agent or model client; do not install another global tracer provider.
+- Use the console exporter, or select OTLP with `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- Wrap a LangGraph run in `InvokeAgentScope`; the distro instruments LangChain model and tool calls.
 
 ## Prerequisites
 
@@ -45,7 +35,7 @@ No collector or external service is required — the sample defaults to `Console
    cp .env.template .env
    ```
 
-   The template includes `ENABLE_OBSERVABILITY=true` — leave this as-is. Without it, the SDK silently emits zero spans.
+   The template enables scope tracing and leaves Agent 365 HTTP export off.
 
 2. Create a virtualenv and install:
 
@@ -68,9 +58,7 @@ Expected output (truncated):
 
 ## Swap to a real OTLP endpoint
 
-In `main.py`, comment out the `ConsoleSpanExporter` lines and uncomment the `OTLPSpanExporter` block. Set `OTEL_EXPORTER_OTLP_ENDPOINT` in `.env` (e.g. `http://localhost:4317` for a local OTLP/gRPC collector, or `https://telemetry.googleapis.com:443/v1/traces` for Google Cloud Trace per the [reference guide](https://docs.cloud.google.com/stackdriver/docs/instrumentation/ai-agent-langgraph)).
-
-For Cloud Trace specifically, the reference guide also configures gRPC channel credentials with Google ADC; copy that block into Step 1 if you target Google Cloud.
+Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` for a local OTLP/HTTP collector; no code change is needed. Leave the endpoint unset to print spans to the console. For authenticated endpoints supply the headers or credentials required by that collector.
 
 ## What to look for
 
@@ -80,19 +68,13 @@ The console output (or your OTLP backend) should contain a span tree rooted at `
 - `chat ChatOpenAI` — one per LLM call (twice for a tool-using turn); the LangChain instrumentor renames LLM runs to `chat <run_name>` when the underlying response carries a chat-completion id, matching the [OpenTelemetry GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/)
 - `execute_tool get_weather` — the tool runs (renamed by the same instrumentor; carries `gen_ai.operation.name=execute_tool` and `gen_ai.tool.name=get_weather`)
 
-The instrumentor also emits internal LangGraph spans (`LangGraph`, `agent`, `tools`, `call_model`, `should_continue`, `RunnableSequence`, `Prompt`) — those are normal and reflect the underlying graph execution. The Agent 365 backend receives the same spans when the dedicated app-only OBS exporter below is enabled.
+The instrumentor also emits internal LangGraph spans (`LangGraph`, `agent`, `tools`, `call_model`, `should_continue`, `RunnableSequence`, `Prompt`) — those are normal and reflect the underlying graph execution. The Agent 365 backend receives eligible GenAI spans with a tenant and agent identity when the dedicated app-only OBS exporter below is enabled.
 
 ## Where the integration happens
 
-`main.py` is organized into the following sections (Step 2b is a sub-step that must run after Step 2):
+In [`main.py`](main.py), `use_microsoft_opentelemetry(...)` configures console or OTLP export as part of the same provider as the Agent 365 span processors. When `ENABLE_A365_OBSERVABILITY_EXPORTER=true`, the sample validates the dedicated OBS settings and supplies an app-only resolver. Otherwise no OBS credentials are needed. Failed Agent 365 payloads are not queued to disk.
 
-1. **Step 1 — OTel SDK setup.** Build a `TracerProvider`, attach a `BatchSpanProcessor` with the exporter, call `trace.set_tracer_provider(...)`. This is the part of the file you'd already have in your real app.
-2. **Step 2 — Agent 365 `configure()`.** Detects the TracerProvider set by Step 1 and adds its processors to it. Optional A365 S2S export uses the sample-local app-only resolver; your existing exporter remains unchanged.
-3. **Step 2b — `CustomLangChainInstrumentor`.** Must run after `configure()`; the constructor raises `RuntimeError` otherwise. Construction auto-calls `.instrument()`. After this, every LangChain LLM and tool callback flows through Agent 365's tracer.
-4. **Step 3 — Build the agent.** Standard `langgraph.prebuilt.create_react_agent(...)` with a `langchain-openai` model and a `@tool`-decorated `get_weather` function. No observability code needed (the instrumentor handles it).
-5. **Step 4 — Run + flush.** `InvokeAgentScope` wraps `agent.invoke(...)` so the run gets a top-level `invoke_agent <agent_name>` span; `force_flush()` is critical — without it, batched spans may not export before the process exits.
-
-To diff against your own app: copy Steps 1, 2, and 2b into the file where your app currently initializes its TracerProvider, and apply the Step 4 `InvokeAgentScope` wrapping pattern around your `agent.invoke(...)` calls.
+The distro registers the LangChain instrumentor before creating the agent. `force_flush()` drains batched spans before exit.
 
 ## Going further
 
@@ -103,13 +85,10 @@ To diff against your own app: copy Steps 1, 2, and 2b into the file where your a
 
 ## Troubleshooting
 
-- **Sample runs without errors but no spans appear** — most commonly `ENABLE_OBSERVABILITY` is not set to a truthy value. The SDK gates span creation behind this env var and produces zero spans silently when it's missing. The sample's `.env.template` includes it; if you assembled `.env` manually, add `ENABLE_OBSERVABILITY=true`.
+- **No manual spans** — check that `ENABLE_OBSERVABILITY` and `ENABLE_A365_OBSERVABILITY` are not explicitly false.
 - **No spans printed to stdout** — `BatchSpanProcessor` may not have flushed; the sample calls `force_flush()` on exit, so make sure the script ran to completion.
 - **`KeyError` or auth error from OpenAI** — verify `OPENAI_API_KEY` (or `AZURE_OPENAI_*` variables) in `.env`. `langchain-openai` reads these directly.
 - **Spans missing from your OTLP backend (after swap)** — temporarily fall back to `ConsoleSpanExporter` to confirm the SDK is producing spans. If they appear on stdout but not in your backend, the issue is in the exporter / collector / network.
-- **`SystemExit: Agent 365 observability configuration failed`** — check logs for the failing step and the dedicated OBS prerequisites below.
-- **`RuntimeError: Tracing SDK is not configured`** — `CustomLangChainInstrumentor()` ran before `configure()`. Make sure Step 2 (`configure(...)`) executes successfully before Step 2b.
-- **`TypeError: wrap_function_wrapper() got an unexpected keyword argument 'module'`** — the LangChain extension uses `wrapt`'s legacy keyword-argument call style, which `wrapt 2.x` removed. `pyproject.toml` pins `wrapt<2` to keep the extension working; if you assemble dependencies manually, do the same until the SDK ships a fix.
 
 ## Optional A365 S2S export
 
@@ -150,3 +129,9 @@ check IDs, blueprint credentials, registration and authorization for the exact a
 instance; never rewrite incoming baggage to bypass identity mismatches. Client secrets
 are for **development**; production should implement the documented
 certificate/managed-identity assertion flow.
+
+## Support
+
+- **Getting help**: See [SUPPORT.md](../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../SECURITY.md)

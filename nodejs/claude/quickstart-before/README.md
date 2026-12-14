@@ -34,7 +34,7 @@ src/
 
 ## Prerequisites
 
-- Node.js 16+
+- Node.js 22+
 - Anthropic API key ([Get one here](https://console.anthropic.com/))
 
 ## Setup
@@ -106,6 +106,12 @@ npm run start:anon
 
 - [Claude Agent SDK](https://docs.claude.com/en/docs/agent-sdk/typescript)
 - [Microsoft 365 Agents SDK](https://learn.microsoft.com/microsoft-365/agents-sdk/)
+
+## Support
+
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## License
 

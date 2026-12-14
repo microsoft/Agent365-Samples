@@ -4,11 +4,7 @@
 
 This document describes the design patterns and conventions for Node.js/TypeScript sample agents in the Agent365-Samples repository. All Node.js samples use TypeScript for type safety and follow Express.js patterns for HTTP handling.
 
-The code examples below show the OpenTelemetry-distro variant. Release-compatible
-legacy samples retain their own SDK types and `ObservabilityManager` bootstrap;
-see each sample's `src/otel.ts` rather than mixing classes from different SDK families.
-Both variants explicitly select S2S and use the isolated app-only OBS provider.
-Legacy service-route authorization is distinct from public OTLP authorization.
+The Agent 365 v3 samples use `@microsoft/opentelemetry` for tracing. Configure the distro before the HTTP server and AI framework load. Interactive samples explicitly select S2S export with a dedicated app-only OBS token resolver; ordinary user, Graph, or MCP tokens are not exporter credentials.
 
 ## Supported Orchestrators
 
@@ -353,12 +349,13 @@ private async handleEmailNotification(
 ```typescript
 // otel.ts is imported first by index.ts, before HTTP or agent SDK modules.
 import { useMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
-import { createObservabilityTokenResolver } from './observability-token-service';
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
 
 useMicrosoftOpenTelemetry({
   a365: {
     enabled: true,
     useS2SEndpoint: true,
+    enableObservabilityExporter: isObservabilityExportEnabled(),
     durableDelivery: { enabled: false },
     tokenResolver: createObservabilityTokenResolver(),
   },

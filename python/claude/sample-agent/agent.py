@@ -55,15 +55,15 @@ from local_authentication_options import LocalAuthenticationOptions
 from microsoft_agents.hosting.core import Authorization, TurnContext
 
 # Observability Components
-from microsoft_agents_a365.observability.core import (
+from microsoft.opentelemetry.a365.core import (
     InvokeAgentScope,
     InferenceScope,
     InferenceCallDetails,
     InferenceOperationType,
     ExecuteToolScope,
     ToolCallDetails,
+    ServiceEndpoint,
 )
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
 
 # Observability configuration (must be imported early)
 from observability_config import is_observability_configured
@@ -394,8 +394,9 @@ Guidelines:
                                                 parts = tool_name.split("__")
                                                 server_name = parts[1] if len(parts) >= 2 else "unknown"
                                                 endpoint_url = mcp_servers.get(server_name, {}).get("url", "")
-                                                # Parse the URL - ToolCallDetails expects a parsed URL object
-                                                endpoint = urlparse(endpoint_url) if endpoint_url else None
+                                                # Record only the host, not credentials or query values.
+                                                hostname = urlparse(endpoint_url).hostname if endpoint_url else None
+                                                endpoint = ServiceEndpoint(hostname=hostname) if hostname else None
                                             else:
                                                 tool_type = "function"
                                                 endpoint = None  # Built-in tools don't have external endpoints

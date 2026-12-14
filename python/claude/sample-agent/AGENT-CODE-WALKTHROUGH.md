@@ -54,7 +54,7 @@ from microsoft_agents_a365.notifications.agent_notification import NotificationT
 from mcp_tool_registration_service import McpToolRegistrationService, MCPToolDefinition
 
 # Observability
-from microsoft_agents_a365.observability.core import (
+from microsoft.opentelemetry.a365.core import (
     InvokeAgentScope,
     InferenceScope,
     InferenceCallDetails,
@@ -62,7 +62,7 @@ from microsoft_agents_a365.observability.core import (
     ExecuteToolScope,
     ToolCallDetails,
 )
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
+from microsoft.opentelemetry.a365.core import BaggageBuilder
 from observability_config import is_observability_configured
 from turn_context_utils import (
     extract_turn_context_details,

@@ -17,7 +17,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 To run the template in your local dev machine, you will need:
 
-- [Node.js](https://nodejs.org/), supported versions: 22.12 or higher (with npm)
+- [Node.js](https://nodejs.org/) with npm: 22.23.4+ on Node 22, 24.22.1+ on Node 24, or 26.12.1+.
 - [Microsoft 365 Agents Toolkit Visual Studio Code Extension](https://aka.ms/teams-toolkit) latest version
 - A Google Cloud project with Vertex AI enabled, or a Google API key
 - Azure CLI signed in with `az login`
@@ -150,7 +150,7 @@ Set `ENABLE_A365_OBSERVABILITY_EXPORTER=false` for local console-only tracing, o
 npm test
 ```
 
-The tests use mocked model/tool/token calls and an in-memory span processor; they need no cloud credentials and do not prove live export. The CI Orchestrator runs this suite on Node.js 22.12 and includes its result in the required aggregate CI Status.
+The tests use mocked model/tool/token calls and an in-memory span processor; they need no cloud credentials and do not prove live export. The CI Orchestrator runs this suite on Node.js 22.23.5 and includes its result in the required aggregate CI Status.
 
 ## Troubleshooting
 
