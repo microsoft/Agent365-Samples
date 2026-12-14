@@ -59,11 +59,7 @@ namespace Agent365CopilotStudioSampleAgent.Client
                     {
                         await foreach (var activity in _client.StartConversationAsync(false))
                         {
-                            if (!string.IsNullOrWhiteSpace(activity.Conversation?.Id))
-                            {
-                                _conversationId = activity.Conversation.Id;
-                                _turnState.Conversation.SetValue(_conversationIdKey, _conversationId);
-                            }
+                            RememberConversationId(activity.Conversation?.Id);
                             if (activity.Type == ActivityTypes.Message && !string.IsNullOrEmpty(activity.Text))
                             {
                                 responses.Add(activity.Text);
@@ -71,7 +67,7 @@ namespace Agent365CopilotStudioSampleAgent.Client
                         }
                         if (string.IsNullOrWhiteSpace(_conversationId))
                         {
-                            throw new InvalidOperationException("Copilot Studio did not return a conversation ID.");
+                            _logger.LogDebug("Conversation initialization returned no activity ID; using the SDK-managed session for this turn.");
                         }
                     }
 
@@ -79,6 +75,7 @@ namespace Agent365CopilotStudioSampleAgent.Client
                     {
                         await foreach (var activity in _client.AskQuestionAsync(message, _conversationId))
                         {
+                            RememberConversationId(activity.Conversation?.Id);
                             if (activity.Type == ActivityTypes.Message && !string.IsNullOrEmpty(activity.Text))
                             {
                                 responses.Add(activity.Text);
@@ -95,6 +92,11 @@ namespace Agent365CopilotStudioSampleAgent.Client
                     }
                 }
 
+                if (string.IsNullOrWhiteSpace(_conversationId))
+                {
+                    _logger.LogWarning("Copilot Studio returned no activity conversation ID; the next turn cannot resume this session.");
+                }
+
                 return responses.Count > 0
                     ? string.Join("\n", responses)
                     : "No response from Copilot Studio agent.";
@@ -103,6 +105,15 @@ namespace Agent365CopilotStudioSampleAgent.Client
             {
                 _logger.LogError("Copilot Studio request failed ({ErrorType}).", ex.GetType().Name);
                 throw;
+            }
+        }
+
+        private void RememberConversationId(string? conversationId)
+        {
+            if (!string.IsNullOrWhiteSpace(conversationId))
+            {
+                _conversationId = conversationId;
+                _turnState.Conversation.SetValue(_conversationIdKey, _conversationId);
             }
         }
     }

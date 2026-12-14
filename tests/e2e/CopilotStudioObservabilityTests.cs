@@ -15,6 +15,7 @@ using Microsoft.Agents.Builder;
 using Microsoft.Agents.Core.Models;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Xunit;
 using Activity = System.Diagnostics.Activity;
 using AgentActivity = Microsoft.Agents.Core.Models.Activity;
@@ -30,6 +31,57 @@ public class CopilotStudioObservabilityTests
     private const string Caller = "55555555-5555-4555-8555-555555555555";
     private const string Prompt = "sample question";
     private const string Reply = "sample reply";
+
+    [Fact]
+    public async Task MissingChannelEmailsDoNotWarnWhenIdentityIdsArePresent()
+    {
+        var logger = new RecordingLogger();
+        await RunTurnAsync(new FakeClient(), logger: logger, configureActivity: activity =>
+        {
+            activity.From.Id = "channel-user";
+            activity.Recipient.Id = "channel-agent";
+        });
+        Assert.DoesNotContain(logger.Entries, entry => entry.Level >= LogLevel.Warning);
+        Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Debug && entry.Message.Contains("email enrichment"));
+    }
+
+    [Fact]
+    public async Task MissingIdentityWarningNamesFieldsWithoutPersonalData()
+    {
+        var logger = new RecordingLogger();
+        await RunTurnAsync(new FakeClient(), logger: logger, configureActivity: activity =>
+        {
+            activity.From.AadObjectId = "";
+            activity.From.Id = "";
+            activity.Recipient.AgenticUserId = "";
+            activity.Recipient.AadObjectId = "";
+        });
+        var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains("user.id", warning.Message);
+        Assert.Contains("microsoft.agent.user.id", warning.Message);
+        Assert.DoesNotContain(Agent, warning.Message);
+        Assert.DoesNotContain(Tenant, warning.Message);
+        Assert.DoesNotContain("@", warning.Message);
+    }
+
+    [Fact]
+    public async Task EmptyPrimaryIdsUseAvailableChannelIdentityFallbacks()
+    {
+        var spans = new ConcurrentBag<Activity>();
+        using var listener = Listen(spans);
+        var logger = new RecordingLogger();
+        await RunTurnAsync(new FakeClient(), logger: logger, configureActivity: activity =>
+        {
+            activity.From.AadObjectId = "";
+            activity.From.Id = Caller;
+            activity.Recipient.AgenticUserId = "";
+            activity.Recipient.AadObjectId = AgentUser;
+        });
+        Assert.DoesNotContain(logger.Entries, entry => entry.Level >= LogLevel.Warning);
+        var invoke = Assert.Single(spans, span => Equals(span.GetTagItem("gen_ai.operation.name"), "invoke_agent"));
+        Assert.Equal(Caller, invoke.GetTagItem("user.id"));
+        Assert.Equal(AgentUser, invoke.GetTagItem("microsoft.agent.user.id"));
+    }
 
     [Fact]
     public async Task SemanticScopesShareRuntimeIdentityContextAndOneRoot()
@@ -188,7 +240,8 @@ public class CopilotStudioObservabilityTests
     }
 
     private static async Task RunTurnAsync(
-        FakeClient client, bool hasIdentity = true, string runtimeAgent = Agent, string runtimeTenant = Tenant)
+        FakeClient client, bool hasIdentity = true, string runtimeAgent = Agent, string runtimeTenant = Tenant,
+        ILogger? logger = null, Action<AgentActivity>? configureActivity = null)
     {
         var activity = new AgentActivity
         {
@@ -201,6 +254,7 @@ public class CopilotStudioObservabilityTests
             From = new ChannelAccount(id: "caller@example.test", name: "Caller", aadObjectId: Caller),
             Conversation = new ConversationAccount { Id = "conversation", TenantId = runtimeTenant }
         };
+        configureActivity?.Invoke(activity);
         var context = DispatchProxy.Create<ITurnContext, TurnProxy>();
         ((TurnProxy)(object)context).Activity = activity;
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -215,7 +269,7 @@ public class CopilotStudioObservabilityTests
         }).Build();
         var method = typeof(MyAgent).GetMethod("InvokeCopilotStudioObservedAsync", BindingFlags.Static | BindingFlags.NonPublic)!;
         await A365OtelWrapper.InvokeObservedAgentOperation(
-            "MessageProcessor", context, configuration, NullLogger.Instance, IPAddress.Loopback,
+            "MessageProcessor", context, configuration, logger ?? NullLogger.Instance, IPAddress.Loopback,
             async observation =>
             {
                 var result = await (Task<string>)method.Invoke(null, new object[] { client, observation, Prompt })!;
@@ -251,6 +305,15 @@ public class CopilotStudioObservabilityTests
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
             targetMethod?.Name == "get_Activity" ? Activity : throw new NotSupportedException(targetMethod?.Name);
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception)));
     }
 
     private sealed class FakeClient(Exception? error = null) : ICopilotStudioAgentClient

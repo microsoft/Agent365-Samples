@@ -50,17 +50,36 @@ namespace Agent365CopilotStudioSampleAgent.telemetry
             }
 
             var obsConfig = configuration.GetSection("Agent365Observability");
-            var agenticUserId = recipient?.AgenticUserId ?? recipient?.AadObjectId ?? string.Empty;
+            var agenticUserId = !string.IsNullOrWhiteSpace(recipient?.AgenticUserId)
+                ? recipient.AgenticUserId
+                : recipient?.AadObjectId ?? string.Empty;
             var agenticUserEmail = ResolveEmail(recipient);
             var from = activity.From;
-            var callerId = from?.AadObjectId ?? from?.Id ?? string.Empty;
+            var callerId = !string.IsNullOrWhiteSpace(from?.AadObjectId)
+                ? from.AadObjectId
+                : from?.Id ?? string.Empty;
             var callerEmail = ResolveEmail(from);
             var conversationId = activity.Conversation?.Id ?? activity.Id ?? string.Empty;
             var channelName = string.IsNullOrWhiteSpace(activity.ChannelId) ? "web" : activity.ChannelId.ToString();
-            if (string.IsNullOrWhiteSpace(agenticUserId) || string.IsNullOrWhiteSpace(agenticUserEmail)
-                || string.IsNullOrWhiteSpace(callerId) || string.IsNullOrWhiteSpace(callerEmail))
+            var missingIdentity = new List<string>();
+            if (string.IsNullOrWhiteSpace(agenticUserId))
             {
-                logger.LogWarning("A365 activity context is incomplete: caller or agent-user identity/email is missing from the turn.");
+                missingIdentity.Add("microsoft.agent.user.id");
+            }
+            if (string.IsNullOrWhiteSpace(callerId))
+            {
+                missingIdentity.Add("user.id");
+            }
+            if (missingIdentity.Count > 0)
+            {
+                logger.LogWarning("A365 activity identity context is incomplete. Missing fields: {MissingFields}.", string.Join(", ", missingIdentity));
+            }
+            if (string.IsNullOrWhiteSpace(agenticUserEmail) || string.IsNullOrWhiteSpace(callerEmail))
+            {
+                logger.LogDebug(
+                    "A365 email enrichment is unavailable from this channel (caller: {CallerEmailAvailable}, agent-user: {AgentEmailAvailable}); exporting available identity context.",
+                    !string.IsNullOrWhiteSpace(callerEmail),
+                    !string.IsNullOrWhiteSpace(agenticUserEmail));
             }
 
             // Preserve the channel's original identities; never substitute the configured OBS export identity.

@@ -54,6 +54,10 @@ The agent does **not** call an LLM directly. Instead, it delegates all reasoning
 The downstream Copilot Studio conversation ID is stored per caller in the upstream
 conversation state and restored into a fresh client on each turn. Follow-up
 messages retain context without reusing a previous turn's authentication closure.
+Initialization can return its conversation ID only in an HTTP header, with no
+initial activity. The first question uses that SDK-managed session; a conversation
+ID on a subsequent response activity is then saved for later turns. If no activity
+ever supplies an ID, a warning notes that the next turn cannot resume the session.
 Separate upstream conversations and group-chat users keep separate downstream sessions.
 When a restored session fails before returning any message, the client clears it,
 starts one replacement conversation, and retries once. Cancellation and failures in
@@ -255,8 +259,11 @@ are recorded on these scopes.
 Agent identity and agent-user context come from `Activity.Recipient`; human
 caller context comes from `Activity.From`, keeping the two identities separate.
 Email is read from the account's `email`/`userPrincipalName` properties or an
-email-valued channel ID. Missing identity/email fields produce a warning rather
-than fabricated user data. Client address uses the incoming HTTP peer address;
+email-valued channel ID. Missing caller or agent-user IDs produce a warning naming
+the missing attributes, without logging personal values. Unavailable email
+enrichment is logged at Debug level because channels do not always supply it;
+email addresses are never fabricated or fetched using new Graph permissions.
+Client address uses the incoming HTTP peer address;
 `0.0.0.0` denotes an unavailable address outside an HTTP turn.
 Conversation, channel, session, and identity baggage is shared by child spans.
 Turns without a valid runtime agent/tenant identity are processed without A365

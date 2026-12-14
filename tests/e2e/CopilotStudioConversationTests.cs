@@ -2,11 +2,15 @@
 // Licensed under the MIT License.
 
 using System.Reflection;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using Agent365CopilotStudioSampleAgent.Client;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Builder.State;
 using Microsoft.Agents.Core.Models;
 using Microsoft.Agents.CopilotStudio.Client.Interfaces;
+using Microsoft.Agents.CopilotStudio.Client;
 using Microsoft.Agents.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -16,6 +20,37 @@ namespace Agent365.E2E.Tests;
 
 public class CopilotStudioConversationTests
 {
+    [Fact]
+    public async Task HeaderOnlyInitializationUsesSdkSessionAndPersistsConversationFromReply()
+    {
+        var storage = new MemoryStorage();
+        using var context = Context("upstream");
+        var state = new TurnState(storage);
+        await state.LoadStateAsync(context);
+        using var handler = new HeaderOnlyConversationHandler();
+        var sdk = new CopilotClient(
+            new ConnectionSettings
+            {
+                DirectConnectUrl = "https://example.environment.api.powerplatform.com/copilotstudio/dataverse-backed/authenticated/bots/test/conversations?api-version=2022-03-01-preview"
+            },
+            new MockHttpFactory(handler),
+            _ => Task.FromResult("mock-token"),
+            NullLogger.Instance,
+            "WebClient");
+        var client = new CopilotStudioAgentClient(sdk, NullLogger.Instance, state, "user");
+        Assert.Equal("reply", await client.InvokeAgentAsync("first question"));
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Contains("/conversations/header-only-session", handler.Requests[1].AbsolutePath);
+        await state.SaveStateAsync(context);
+
+        var nextState = new TurnState(storage);
+        await nextState.LoadStateAsync(context);
+        var nextSdk = Sdk(out var next);
+        await new CopilotStudioAgentClient(nextSdk, NullLogger.Instance, nextState, "user").InvokeAgentAsync("follow up");
+        Assert.Equal(0, next.Starts);
+        Assert.Equal("header-only-session", Assert.Single(next.Questions).ConversationId);
+    }
+
     [Fact]
     public async Task FreshTurnClientResumesPersistedConversationWithoutStartingAgain()
     {
@@ -180,6 +215,31 @@ public class CopilotStudioConversationTests
     {
         protected override object? Invoke(MethodInfo? method, object?[]? args) =>
             method?.Name == "get_Logger" ? NullLogger.Instance : throw new NotSupportedException(method?.Name);
+    }
+
+    private sealed class MockHttpFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class HeaderOnlyConversationHandler : HttpMessageHandler
+    {
+        public List<Uri> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request.RequestUri!);
+            var content = Requests.Count == 1
+                ? ""
+                : "event: activity\ndata: {\"type\":\"message\",\"text\":\"reply\",\"conversation\":{\"id\":\"header-only-session\"}}\n\n";
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(content, Encoding.UTF8)
+            };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
+            response.Headers.Add("x-ms-conversationid", "header-only-session");
+            return Task.FromResult(response);
+        }
     }
 
     public class CopilotProxy : DispatchProxy
