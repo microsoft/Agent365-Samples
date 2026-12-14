@@ -177,14 +177,12 @@ dotnet user-secrets set "Connections:ServiceConnection:Settings:ClientSecret" "<
 ### Required OBS-only application credentials
 
 Export is disabled by default, matching the other .NET samples. To export this
-sample's spans, configure the separate OBS identity and enable export:
+sample's spans, configure the separate blueprint credentials and enable export:
 
 ```json
 {
   "EnableAgent365Exporter": true,
   "Agent365Observability": {
-    "TenantId": "<<AGENT_HOME_TENANT_ID>>",
-    "AgentId": "<<AGENT_INSTANCE_CLIENT_ID>>",
     "AgentName": "Copilot Studio Agent",
     "AgentDescription": "Routes messages to a published Copilot Studio agent",
     "AgentBlueprintId": "<<BLUEPRINT_CLIENT_ID>>",
@@ -195,14 +193,29 @@ sample's spans, configure the separate OBS identity and enable export:
 }
 ```
 
-`AgentId` is the runtime agent instance **application/client ID**, not a service
-principal object ID, agent-user ID, or blueprint ID. The
-[sample-local OBS provider](Observability/ObservabilityAppTokenProvider.cs) is
-the same implementation used by the other .NET samples on `main`. It acquires
-an app-only token through the blueprint FMI exchange, validates its audience,
-tenant, agent identity and application claims, and caches it until refresh is
-needed. Delegated tokens are rejected; there is no OBO or business credential
-fallback for telemetry.
+No runtime `AgentId` or `TenantId` is required at startup. Each authenticated
+incoming activity supplies the runtime agent **application/client ID** through
+`Activity.Recipient.AgenticAppId` and the tenant through
+`Activity.Recipient.TenantId` (or `Activity.Conversation.TenantId`).
+These same identities are attached to the semantic spans and passed by the
+exporter to the [sample-local OBS provider](Observability/ObservabilityAppTokenProvider.cs).
+The provider acquires an app-only token through the blueprint FMI exchange and
+validates its audience, tenant, agent identity, expiry and application claims
+against that specific export's runtime pair.
+
+Tokens and refresh locks are isolated per `(agentId, tenantId)`. Parallel exports
+for one pair share a refresh, while different pairs do not share tokens or block
+each other's refresh. Failed refreshes never return stale tokens. A blueprint ID,
+empty/invalid runtime IDs, mismatched token identities and delegated tokens are
+rejected; there is no configured runtime identity, user/OBO, or business
+credential fallback. This provider extends the other .NET samples' app-only
+exchange protocol with activity-derived identities and per-pair caching.
+
+Legacy `Agent365Observability:AgentId` and `Agent365Observability:TenantId`
+settings in user secrets, environment variables or older configuration are
+ignored. Remove them to avoid confusion; only the runtime activity determines
+those values. `AgentBlueprintId` remains blueprint metadata, while
+`BlueprintClientId`/`BlueprintClientSecret` remain the blueprint credentials.
 
 An empty `ManagedIdentityClientId` selects the system-assigned identity. For a
 user-assigned identity, supply its client ID. The managed identity must already
@@ -218,10 +231,13 @@ Environment variables use the standard double-underscore form, for example
 The existing `Connections:ServiceConnection` settings, Copilot Studio OBO tokens,
 and Graph/MCP permissions are independent and are not changed by OBS export.
 
-The provider is single-instance: configured tenant/agent IDs must match the
-incoming turn. Never rewrite turn identities to bypass a mismatch. Multi-instance
-hosting needs per-agent/per-tenant credential caching. Sovereign clouds require
-provider changes; the copied provider uses the public Entra authority.
+One process can export for multiple runtime agent/tenant pairs authorized to use
+the configured blueprint credential. The cache is process-local and its token
+entries are released on shutdown. This does not provision instances, authorize
+new tenants, or bypass Entra's blueprint/agent authorization. Never rewrite turn
+identities to match configuration. Hosting unrelated blueprints requires
+separately routed credentials. Sovereign clouds require provider changes; the
+provider uses the public Entra authority.
 For AI Teammates, complete the observability application-role step printed by
 `a365 setup all --aiteammate`. See the repository's
 [S2S observability guide](../../../docs/observability-s2s.md) for the token contract.
@@ -449,8 +465,11 @@ sample-agent/
   are processed without A365 scopes.
 - Verify `EnableAgent365Exporter` is enabled, the runtime agent instance is
   registered, and its observability application authorization is configured.
-- The OBS provider must receive app-only tokens. Token acquisition or identity
-  mismatches fail explicitly without falling back to the Copilot Studio OBO token.
+- Configure only blueprint credentials for OBS, not the runtime agent/tenant.
+  Incoming activity identities must be present for scopes to be exported.
+- The OBS provider must receive app-only tokens for each export's runtime pair.
+  Token acquisition or identity mismatches fail explicitly without falling back
+  to the Copilot Studio OBO token.
 - Use the runtime agent identity, not the blueprint ID, when filtering activity.
 - Inspect console spans only in Development/Playground. Console output alone does
   not confirm that the authenticated A365 export succeeded.

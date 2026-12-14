@@ -4,7 +4,7 @@
 using Agent365CopilotStudioSampleAgent;
 using Agent365CopilotStudioSampleAgent.Agent;
 using Agent365CopilotStudioSampleAgent.telemetry;
-using Agent365.Samples.Observability;
+using Agent365CopilotStudioSampleAgent.Observability;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Core;
 using Microsoft.Agents.Hosting.AspNetCore;

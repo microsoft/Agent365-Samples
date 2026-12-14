@@ -13,7 +13,7 @@ using AuthenticationFailedException = ObservabilityIdentity::Azure.Identity.Auth
 using ManagedIdentityCredential = ObservabilityIdentity::Azure.Identity.ManagedIdentityCredential;
 using ManagedIdentityId = ObservabilityIdentity::Azure.Identity.ManagedIdentityId;
 
-namespace Agent365.Samples.Observability;
+namespace Agent365CopilotStudioSampleAgent.Observability;
 
 internal static class ObservabilityAppTokenFactory
 {

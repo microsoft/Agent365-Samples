@@ -7,7 +7,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using Agent365.Samples.Observability;
+using Agent365CopilotStudioSampleAgent.Observability;
 using Agent365CopilotStudioSampleAgent.Agent;
 using Agent365CopilotStudioSampleAgent.Client;
 using Agent365CopilotStudioSampleAgent.telemetry;
@@ -114,6 +114,26 @@ public class CopilotStudioObservabilityTests
     }
 
     [Fact]
+    public async Task DifferentIncomingActivitiesRetainTheirOwnExportIdentity()
+    {
+        const string secondAgent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        const string secondTenant = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+        var spans = new ConcurrentBag<Activity>();
+        using var listener = Listen(spans);
+        await RunTurnAsync(new FakeClient());
+        await RunTurnAsync(new FakeClient(), runtimeAgent: secondAgent, runtimeTenant: secondTenant);
+        var semantic = spans.Where(span => span.GetTagItem("gen_ai.operation.name") is not null).ToArray();
+        Assert.Equal(6, semantic.Length);
+        foreach (var (agent, tenant) in new[] { (Agent, Tenant), (secondAgent, secondTenant) })
+        {
+            var group = semantic.Where(span => Equals(span.GetTagItem("gen_ai.agent.id"), agent)).ToArray();
+            Assert.Equal(3, group.Length);
+            Assert.All(group, span => Assert.Equal(tenant, span.GetTagItem("microsoft.tenant.id")));
+            Assert.Single(group, span => Equals(span.GetTagItem("gen_ai.operation.name"), "invoke_agent"));
+        }
+    }
+
+    [Fact]
     public async Task AppTokenFlowUsesBlueprintFmiThenAgentIdentityAndCachesTheResult()
     {
         using var handler = new TokenHandler(AppToken());
@@ -144,8 +164,10 @@ public class CopilotStudioObservabilityTests
 
     [Theory]
     [InlineData(Blueprint, Tenant)]
-    [InlineData(Agent, Blueprint)]
-    public async Task ExportIdentityMismatchFailsBeforeAnyTokenRequest(string agentId, string tenantId)
+    [InlineData("", Tenant)]
+    [InlineData(Agent, "")]
+    [InlineData(Agent, "placeholder")]
+    public async Task InvalidRuntimeIdentityFailsBeforeAnyTokenRequest(string agentId, string tenantId)
     {
         using var handler = new TokenHandler(AppToken());
         using var provider = Provider(handler);
@@ -165,7 +187,8 @@ public class CopilotStudioObservabilityTests
         return listener;
     }
 
-    private static async Task RunTurnAsync(FakeClient client, bool hasIdentity = true)
+    private static async Task RunTurnAsync(
+        FakeClient client, bool hasIdentity = true, string runtimeAgent = Agent, string runtimeTenant = Tenant)
     {
         var activity = new AgentActivity
         {
@@ -173,16 +196,17 @@ public class CopilotStudioObservabilityTests
             Text = Prompt,
             ChannelId = "msteams",
             Recipient = new ChannelAccount(
-                id: "agent@example.test", name: "Agent", agenticAppId: hasIdentity ? Agent : null,
-                agenticUserId: AgentUser, tenantId: Tenant),
+                id: "agent@example.test", name: "Agent", agenticAppId: hasIdentity ? runtimeAgent : null,
+                agenticUserId: AgentUser, tenantId: runtimeTenant),
             From = new ChannelAccount(id: "caller@example.test", name: "Caller", aadObjectId: Caller),
-            Conversation = new ConversationAccount { Id = "conversation", TenantId = Tenant }
+            Conversation = new ConversationAccount { Id = "conversation", TenantId = runtimeTenant }
         };
         var context = DispatchProxy.Create<ITurnContext, TurnProxy>();
         ((TurnProxy)(object)context).Activity = activity;
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Agent365Observability:AgentId"] = Agent,
+            ["Agent365Observability:AgentId"] = "ignored-legacy-placeholder",
+            ["Agent365Observability:TenantId"] = "ignored-legacy-placeholder",
             ["Agent365Observability:AgentName"] = "Copilot Studio Agent",
             ["Agent365Observability:AgentDescription"] = "Test proxy",
             ["Agent365Observability:AgentBlueprintId"] = Blueprint,
@@ -200,7 +224,7 @@ public class CopilotStudioObservabilityTests
     }
 
     private static ObservabilityAppTokenProvider Provider(TokenHandler handler) =>
-        new(new ObservabilityAppTokenOptions(Tenant, Agent, Blueprint, "test-only-secret"), new HttpClient(handler));
+        new(new ObservabilityAppTokenOptions(Blueprint, "test-only-secret"), new HttpClient(handler));
 
     private static string AppToken(bool delegated = false)
     {

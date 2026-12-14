@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -9,32 +10,22 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Agent365.Samples.Observability;
+namespace Agent365CopilotStudioSampleAgent.Observability;
 
 internal sealed class ObservabilityAppTokenOptions
 {
-    public string TenantId { get; }
-    public string AgentId { get; }
     public string BlueprintClientId { get; }
     public string? BlueprintClientSecret { get; }
     public bool UseManagedIdentity { get; }
     public string? ManagedIdentityClientId { get; }
 
     public ObservabilityAppTokenOptions(
-        string? tenantId,
-        string? agentId,
         string? blueprintClientId,
         string? blueprintClientSecret,
         bool useManagedIdentity = false,
         string? managedIdentityClientId = null)
     {
-        TenantId = RequireId(tenantId, "TenantId");
-        AgentId = RequireId(agentId, "AgentId");
         BlueprintClientId = RequireId(blueprintClientId, "BlueprintClientId");
-        if (AgentId == BlueprintClientId)
-        {
-            throw new InvalidOperationException("Agent365Observability:AgentId must be the agent instance client ID, not the blueprint client ID.");
-        }
 
         UseManagedIdentity = useManagedIdentity;
         if (!useManagedIdentity && IsMissingOrPlaceholder(blueprintClientSecret))
@@ -57,8 +48,6 @@ internal sealed class ObservabilityAppTokenOptions
         }
 
         return new(
-            read("Agent365Observability:TenantId"),
-            read("Agent365Observability:AgentId"),
             read("Agent365Observability:BlueprintClientId"),
             read("Agent365Observability:BlueprintClientSecret"),
             bool.TryParse(useManagedIdentity, out var enabled) && enabled,
@@ -89,7 +78,7 @@ internal sealed class ObservabilityTokenAcquisitionException : Exception
 }
 
 /// <summary>
-/// A single configured agent's OBS-only app token cache. Never consumes user/OBO tokens.
+/// OBS-only app tokens cached per runtime agent and tenant. Never consumes user/OBO tokens.
 /// Implements the documented blueprint FMI -> agent client_credentials protocol.
 /// </summary>
 internal sealed class ObservabilityAppTokenProvider : IDisposable
@@ -104,8 +93,8 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
     private readonly TimeProvider _time;
     private readonly Func<CancellationToken, Task<string>>? _managedIdentityAssertion;
     private readonly TimeSpan _requestTimeout;
-    private readonly SemaphoreSlim _refreshLock = new(1, 1);
-    private TokenResult? _cachedToken;
+    private readonly ConcurrentDictionary<(string AgentId, string TenantId), TokenCacheEntry> _tokens = new();
+    private bool _disposed;
 
     // The provider owns the dedicated client; it must not be shared with business APIs.
     public ObservabilityAppTokenProvider(
@@ -135,11 +124,14 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
 
     public async Task<string?> GetTokenAsync(string agentId, string tenantId, CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(agentId, _options.AgentId, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(tenantId, _options.TenantId, StringComparison.OrdinalIgnoreCase))
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        agentId = RequireRuntimeId(agentId, "agent");
+        tenantId = RequireRuntimeId(tenantId, "tenant");
+        if (agentId == _options.BlueprintClientId)
         {
-            throw new InvalidOperationException("Observability export tenant/agent does not match the configured OBS identity.");
+            throw new InvalidOperationException("Observability export requires the runtime agent instance, not the blueprint identity.");
         }
+        var entry = _tokens.GetOrAdd((agentId, tenantId), _ => new TokenCacheEntry());
 
         // Bound both waiting for another refresh and the complete credential exchange.
         using var timeout = new CancellationTokenSource(_requestTimeout, _time);
@@ -147,21 +139,21 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
         var lockTaken = false;
         try
         {
-            await _refreshLock.WaitAsync(linked.Token).ConfigureAwait(false);
+            await entry.RefreshLock.WaitAsync(linked.Token).ConfigureAwait(false);
             lockTaken = true;
-            if (_cachedToken is not null && _cachedToken.ExpiresAt > _time.GetUtcNow() + RefreshSkew)
+            if (entry.Token is not null && entry.Token.ExpiresAt > _time.GetUtcNow() + RefreshSkew)
             {
-                return _cachedToken.AccessToken;
+                return entry.Token.AccessToken;
             }
 
             // A failed refresh must never return the old token, even inside the refresh window.
-            _cachedToken = null;
+            entry.Token = null;
             var blueprintParameters = new Dictionary<string, string>
             {
                 ["client_id"] = _options.BlueprintClientId,
                 ["scope"] = ExchangeScope,
                 ["grant_type"] = "client_credentials",
-                ["fmi_path"] = _options.AgentId,
+                ["fmi_path"] = agentId,
             };
             if (_options.UseManagedIdentity)
             {
@@ -178,20 +170,20 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
                 blueprintParameters["client_secret"] = _options.BlueprintClientSecret!;
             }
 
-            var blueprintToken = await RequestTokenAsync(blueprintParameters, linked.Token).ConfigureAwait(false);
-            var agentToken = await RequestTokenAsync(new Dictionary<string, string>
+            var blueprintToken = await RequestTokenAsync(tenantId, blueprintParameters, linked.Token).ConfigureAwait(false);
+            var agentToken = await RequestTokenAsync(tenantId, new Dictionary<string, string>
             {
-                ["client_id"] = _options.AgentId,
+                ["client_id"] = agentId,
                 ["scope"] = ObservabilityScope,
                 ["grant_type"] = "client_credentials",
                 ["client_assertion_type"] = AssertionType,
                 ["client_assertion"] = blueprintToken.AccessToken,
             }, linked.Token).ConfigureAwait(false);
 
-            var expiresAt = ValidateAgentToken(agentToken);
+            var expiresAt = ValidateAgentToken(agentToken, agentId, tenantId);
             linked.Token.ThrowIfCancellationRequested();
-            _cachedToken = agentToken with { ExpiresAt = expiresAt };
-            return _cachedToken.AccessToken;
+            entry.Token = agentToken with { ExpiresAt = expiresAt };
+            return entry.Token.AccessToken;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -235,16 +227,25 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
         {
             if (lockTaken)
             {
-                _refreshLock.Release();
+                entry.RefreshLock.Release();
             }
         }
     }
 
-    private async Task<TokenResult> RequestTokenAsync(Dictionary<string, string> parameters, CancellationToken cancellationToken)
+    private static string RequireRuntimeId(string? value, string name)
+    {
+        if (!Guid.TryParseExact(value, "D", out var id) || id == Guid.Empty)
+        {
+            throw new InvalidOperationException($"Observability export requires a non-empty runtime {name} GUID from the incoming activity.");
+        }
+        return id.ToString();
+    }
+
+    private async Task<TokenResult> RequestTokenAsync(string tenantId, Dictionary<string, string> parameters, CancellationToken cancellationToken)
     {
         // This origin is fixed; redirects are disabled by the production client factory.
         using var request = new HttpRequestMessage(HttpMethod.Post,
-            $"https://login.microsoftonline.com/{_options.TenantId}/oauth2/v2.0/token")
+            $"https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token")
         {
             Content = new FormUrlEncodedContent(parameters),
         };
@@ -281,7 +282,7 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
         return new(token, expiresAt);
     }
 
-    private DateTimeOffset ValidateAgentToken(TokenResult token)
+    private DateTimeOffset ValidateAgentToken(TokenResult token, string agentId, string tenantId)
     {
         // Sanity-check the token received directly from Entra. This is not signature validation;
         // the receiving OBS API is responsible for authenticating/authorizing the access token.
@@ -305,7 +306,7 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
             {
                 hasClientId = true;
                 if (clientId.ValueKind != JsonValueKind.String
-                    || !string.Equals(clientId.GetString(), _options.AgentId, StringComparison.OrdinalIgnoreCase))
+                    || !string.Equals(clientId.GetString(), agentId, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new ObservabilityTokenAcquisitionException();
                 }
@@ -328,7 +329,7 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
             || (!hasIdentityType && hasRoles && roles.ValueKind == JsonValueKind.Array && roles.GetArrayLength() > 0)
             || (!hasIdentityType && oidEqualsSub);
         if (!hasClientId
-            || !string.Equals(RequiredString(claims, "tid"), _options.TenantId, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(RequiredString(claims, "tid"), tenantId, StringComparison.OrdinalIgnoreCase)
             || (audience != ObservabilityResource && audience != "api://" + ObservabilityResource)
             || claims.TryGetProperty("scp", out _)
             || (hasIdentityType && (identityType.ValueKind != JsonValueKind.String || identityType.GetString() != "app"))
@@ -420,9 +421,24 @@ internal sealed class ObservabilityAppTokenProvider : IDisposable
 
     public void Dispose()
     {
-        _cachedToken = null;
-        _refreshLock.Dispose();
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        foreach (var entry in _tokens.Values)
+        {
+            entry.Token = null;
+            entry.RefreshLock.Dispose();
+        }
+        _tokens.Clear();
         _httpClient.Dispose();
+    }
+
+    private sealed class TokenCacheEntry
+    {
+        public SemaphoreSlim RefreshLock { get; } = new(1, 1);
+        public TokenResult? Token { get; set; }
     }
 
     private sealed record TokenResult(string AccessToken, DateTimeOffset ExpiresAt);

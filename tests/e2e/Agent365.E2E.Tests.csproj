@@ -27,6 +27,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\dotnet\copilot-studio\sample-agent\CopilotStudioSampleAgent.csproj" />
+    <Compile Include="..\..\dotnet\copilot-studio\sample-agent\Observability\ObservabilityAppTokenProvider.cs" Link="CopilotStudioObservabilityAppTokenProvider.cs" />
+    <Compile Include="..\..\dotnet\copilot-studio\sample-agent\Observability\ObservabilityAppTokenFactory.cs" Link="CopilotStudioObservabilityAppTokenFactory.cs" />
     <Compile Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenProvider.cs" Link="ObservabilityAppTokenProvider.cs" />
     <Compile Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenFactory.cs" Link="ObservabilityAppTokenFactory.cs" />
     <None Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenProvider.cs" Link="ObservabilityFixtures\AgentFrameworkObservabilityAppTokenProvider.cs" CopyToOutputDirectory="PreserveNewest" />
