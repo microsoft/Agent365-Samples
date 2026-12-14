@@ -10,22 +10,12 @@ import { Agent, run } from '@openai/agents';
 import { Authorization, TurnContext } from '@microsoft/agents-hosting';
 
 import { McpToolRegistrationService } from '@microsoft/agents-a365-tooling-extensions-openai';
-import { AgenticTokenCacheInstance } from '@microsoft/agents-a365-observability-hosting'
 
 // OpenAI/Azure OpenAI Configuration
 import { configureOpenAIClient, getModelName, isAzureOpenAI } from './openai-config';
 
-// Observability Imports
-import {
-  ObservabilityManager,
-  InferenceScope,
-  Builder,
-  InferenceOperationType,
-  InferenceDetails,
-  Agent365ExporterOptions,
-} from '@microsoft/agents-a365-observability';
-import { OpenAIAgentsTraceInstrumentor } from '@microsoft/agents-a365-observability-extensions-openai';
-import { tokenResolver } from './token-cache';
+// Observability: the Microsoft OpenTelemetry distro is configured in otel.ts.
+import { InferenceScope, InferenceOperationType, type InferenceDetails } from '@microsoft/opentelemetry';
 import { buildAgentDetails, buildRequest, withInvokeAgentScope } from './observability';
 
 // Configure OpenAI/Azure OpenAI client before any agent operations
@@ -34,36 +24,6 @@ configureOpenAIClient();
 export interface Client {
   invokeAgentWithScope(prompt: string): Promise<string>;
 }
-
-export const a365Observability = ObservabilityManager.configure((builder: Builder) => {
-  const exporterOptions = new Agent365ExporterOptions();
-  exporterOptions.maxQueueSize = 10; // customized queue size
-
-  builder
-    .withService('Scrum Master Sample Agent', '1.0.0')
-    .withExporterOptions(exporterOptions);
-
-  // Configure token resolver is required if environment variable ENABLE_A365_OBSERVABILITY_EXPORTER is true, otherwise use console exporter by default
-  if (process.env.Use_Custom_Resolver === 'true') {
-    builder.withTokenResolver(tokenResolver);
-  }
-  else {
-    // use build-in token resolver from observability hosting package
-    builder.withTokenResolver((agentId: string, tenantId: string) =>
-      AgenticTokenCacheInstance.getObservabilityToken(agentId, tenantId)
-    );
-  }
-});
-
-// Initialize OpenAI Agents instrumentation
-const openAIAgentsTraceInstrumentor = new OpenAIAgentsTraceInstrumentor({
-  enabled: true,
-  tracerName: 'openai-agent-auto-instrumentation',
-  tracerVersion: '1.0.0'
-});
-
-a365Observability.start();
-openAIAgentsTraceInstrumentor.enable();
 
 const toolService = new McpToolRegistrationService();
 

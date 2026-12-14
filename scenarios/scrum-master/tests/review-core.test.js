@@ -212,29 +212,6 @@ test('Graph client defaults to the documented public client', () => {
     }
 });
 
-test('proactive token warmup fills the configured custom resolver cache', async () => {
-    const previous = process.env.Use_Custom_Resolver;
-    process.env.Use_Custom_Resolver = 'true';
-    const refreshed = [];
-    const { ensureObservabilityToken } = loadWithMocks('../src/observability.ts', {
-        '@microsoft/agents-a365-observability-hosting': {
-            AgenticTokenCacheInstance: {
-                RefreshObservabilityToken: async (...args) => { refreshed.push(args); },
-                getObservabilityToken: () => 'test-observability-token',
-            },
-        },
-    });
-    try {
-        await ensureObservabilityToken({ activity: { recipient: { agenticAppId: 'runtime-agent', tenantId: 'tenant' } } }, {});
-        const { tokenResolver } = require('../src/token-cache.ts');
-        assert.equal(tokenResolver('runtime-agent', 'tenant'), 'test-observability-token');
-        assert.ok(refreshed.some(args => args[0] === 'runtime-agent'));
-    } finally {
-        if (previous === undefined) delete process.env.Use_Custom_Resolver;
-        else process.env.Use_Custom_Resolver = previous;
-    }
-});
-
 test('HTTP tracing attaches once to a dedicated Jira-style axios instance', () => {
     const previous = process.env.LOG_HTTP;
     process.env.LOG_HTTP = 'true';
@@ -271,11 +248,13 @@ test('internal endpoints fail closed outside explicit development mode', async (
         const express = Object.assign(() => server, { json: () => () => {} });
         const mocks = {
             dotenv: { configDotenv() {} },
+            './otel': { setObservabilityConnection() {} },
+            '@microsoft/opentelemetry': { configureA365Hosting() {}, async shutdownMicrosoftOpenTelemetry() {} },
             './util/logger': { installConsoleLogging() {} },
             './util/httpLogger': { installHttpLogging() {} },
             './startup-check': { printStartupBanner() {}, validateStartupConfiguration() {} },
             '@microsoft/agents-hosting': { loadAuthConfigFromEnv: () => ({ clientId: 'offline-client' }), authorizeJWT: () => () => {} },
-            express, './agent': {},
+            express, './agent': { agentApplication: {} },
             './handlers/standup': { triggerStandup: async () => {
                 if (failStandup) throw new Error('Standup fan-out incomplete');
                 return { sentTo: 1 };

@@ -26,11 +26,10 @@ export async function sendProactive(
     logic: (context: TurnContext) => Promise<void>,
 ): Promise<{ ok: boolean; error?: string }> {
     const adapter = agentApplication.adapter as CloudAdapter;
-    const authorization = (agentApplication as any).authorization;
     const botAppId = getBotAppId();
     try {
         await adapter.continueConversation(botAppId, reference as ConversationReference, async (context) => {
-            await runWithObservabilityContext(context, authorization, async () => {
+            await runWithObservabilityContext(context, async () => {
                 await logic(context);
             });
         });

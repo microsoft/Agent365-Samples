@@ -51,6 +51,8 @@ function boot(overrides = {}, schedulerError, hostingAuth = { clientId: 'offline
     const mocks = {
         // Never load a local .env, construct clients, bind sockets, or schedule jobs.
         dotenv: { configDotenv() {} },
+        './otel': { setObservabilityConnection() {} },
+        '@microsoft/opentelemetry': { configureA365Hosting() {}, async shutdownMicrosoftOpenTelemetry() {} },
         './util/logger': { installConsoleLogging() {} },
         './util/httpLogger': { installHttpLogging() {} },
         './startup-check': { ...startup, printStartupBanner() {} },

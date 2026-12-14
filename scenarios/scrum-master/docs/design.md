@@ -511,9 +511,12 @@ impact.
 Blocker metrics and retrospective suggestions use only rows whose `StandupId`
 belongs to the selected sprint, not the site's accumulated blocker history.
 Automatic selection checks ended active and closed sprints newest-first, limited
-to sprints whose end date falls within `SPRINT_REPORT_LOOKBACK_DAYS` (default 7).
-Sprints closed before deployment are therefore never replayed, and per-run
-delivery lookups stay bounded as the board ages. Within the window it skips
+to a rolling window of sprints whose end date falls within
+`SPRINT_REPORT_LOOKBACK_DAYS` (default 7) of now. This is not a deployment
+epoch: a sprint that ended inside the window is still selected after a fresh
+deployment when it has no `sent` or `claimed` row. Sprints that ended before the
+window are never selected automatically, which also keeps per-run delivery
+lookups bounded as the board ages. Within the window it skips
 existing `sent`/`claimed` records before choosing an unreported or explicitly
 failed candidate; older sprints, including failures that aged out of the window,
 are reported only on request with an explicit `sprintId`. The selected candidate must still acquire the
@@ -654,9 +657,9 @@ also model-driven and is never used for inbound email.
   response lists require the paused-worker migration described in the README.
 - **Standup submits defer Graph work.** After local validation the invoke sends
   `Recording your standup response…` and returns without awaiting SharePoint.
-  The agent entry path schedules observability token warming and roster-reference
-  refresh separately in the background for these submits, preserving baggage
-  wrapping without awaiting those network calls before dispatch.
+  The agent entry path schedules the roster-reference refresh in the background
+  for these submits, preserving baggage wrapping without awaiting that network
+  call before dispatch.
   The reserved background submission records the response and blockers before
   sending a submitted card proactively against the captured conversation
   reference (the local turn in mock mode). Storage failures send a retry
@@ -735,11 +738,17 @@ transaction with Teams.
   trace Graph's fetch client or MCP transports. Off by default.
 - **Process safety nets** — `unhandledRejection` and `uncaughtException`
   handlers in `index.ts` log and continue. Scheduler survives Graph 502s.
-- **Agent 365 observability** — the base sample enables the A365
-  observability exporter via `ENABLE_A365_OBSERVABILITY_EXPORTER`. This
-  scenario adds runtime-identity binding, baggage propagation and handler
-  scopes in [`src/observability.ts`](../src/observability.ts); enabling an
-  exporter alone is not proof of successful cloud ingestion.
+- **Agent 365 observability** — [`src/otel.ts`](../src/otel.ts) configures
+  the Microsoft OpenTelemetry distro (`@microsoft/opentelemetry`), which
+  replaces the retired `@microsoft/agents-a365-observability*` packages. It
+  enables OpenAI Agents instrumentation, keeps Agent 365 as the only remote
+  destination (ambient OTLP endpoints, Azure Monitor and SDKStats are off) and
+  exports only when `ENABLE_A365_OBSERVABILITY_EXPORTER=true`; otherwise spans
+  go to the local console exporter. `index.ts` installs the distro's A365
+  hosting middleware for per-turn baggage. This scenario adds runtime-identity
+  binding, baggage for proactive turns and handler scopes in
+  [`src/observability.ts`](../src/observability.ts); enabling an exporter alone
+  is not proof of successful cloud ingestion.
 
 ### Troubleshooting missing Defender activity
 
@@ -747,22 +756,23 @@ Purview API audit records and Agent 365 SDK traces use different collection
 paths. Successful Purview auditing does not prove that SDK traces are exported
 or available in Defender Advanced Hunting.
 
-1. **Check export authentication.** For this sample's delegated agent-user
-   export flow, grant admin consent for
-   `Agent365.Observability.OtelWrite` on the Agent365Observability resource
-   (`9b975845-388f-4429-889e-eab1ef63949c`). Configure the blueprint's
-   inheritable delegated permissions and the agent-user consent according to
-   your tenant's provisioning policy. Preserve existing grants.
-   `AADSTS65001` means consent is missing; enabling the exporter alone does
-   not resolve it.
+1. **Check export authentication.** Export uses the S2S route with an
+   app-only token: [`src/observability-token-service.ts`](../src/observability-token-service.ts)
+   asks the hosting connection (the blueprint credential) for an FMI assertion
+   for the agent instance and exchanges it for an Observability API token.
+   Grant the agent `Agent365.Observability.OtelWrite` **application**
+   permission on the Agent365Observability resource
+   (`9b975845-388f-4429-889e-eab1ef63949c`) with admin consent. Preserve
+   existing grants. Delegated (`scp`) tokens are rejected; enabling the
+   exporter alone does not grant the permission.
 2. **Verify the runtime identity.** The export token, exporter URL, and
    `gen_ai.agent.id` must identify the agent instance, not its blueprint.
    Use the blueprint ID only as metadata. See
    [`src/observability.ts`](../src/observability.ts).
 3. **Generate a traced operation.** Ask a read-only sprint question in the
    matching agent's chat. `/help` returns before the LLM tracing path.
-   Inspect the export response for per-span sink results and rejected spans;
-   an HTTP 200 or a token-preload log alone is not proof of ingestion.
+   Set `A365_OBSERVABILITY_LOG_LEVEL=info` and inspect exporter results for
+   rejected spans; an HTTP 200 alone is not proof of ingestion.
 4. **Check hunting independently.** First run
    `CloudAppEvents | take 5`. An unresolved-table error is a schema or service
    accessibility problem, not an empty result. Check Defender for Cloud Apps

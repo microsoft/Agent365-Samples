@@ -1,8 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 //
-// Shared A365 observability helpers. The exporter binds a span to MAC Activity
-// only when the three IDs match:
+// Shared A365 observability helpers built on the Microsoft OpenTelemetry
+// distro (`@microsoft/opentelemetry`). The exporter binds a span to MAC
+// Activity only when the three IDs match:
 //
 //   token principal == /agents/{agentId} == gen_ai.agent.id
 //
@@ -17,26 +18,21 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { Authorization, TurnContext } from '@microsoft/agents-hosting';
+import type { TurnContext } from '@microsoft/agents-hosting';
 import {
     BaggageBuilder,
+    BaggageBuilderUtils,
     ExecuteToolScope,
     InvokeAgentScope,
+    type A365Request,
     type AgentDetails,
     type CallerDetails,
     type Channel,
     type InvokeAgentScopeDetails,
-    type Request,
     type ToolCallDetails,
+    type TurnContextLike,
     type UserDetails,
-} from '@microsoft/agents-a365-observability';
-import {
-    AgenticTokenCacheInstance,
-    BaggageBuilderUtils,
-} from '@microsoft/agents-a365-observability-hosting';
-import tokenCache, { createAgenticTokenCacheKey } from './token-cache';
-
-const OBSERVABILITY_SCOPE = 'api://9b975845-388f-4429-889e-eab1ef63949c/.default';
+} from '@microsoft/opentelemetry';
 
 interface AgenticRecipient {
     id?: string;
@@ -103,7 +99,7 @@ export function buildAgentDetails(context: TurnContext): AgentDetails | undefine
 export function buildRequest(
     context: TurnContext,
     overrides: { conversationId?: string; sessionId?: string } = {}
-): Request {
+): A365Request {
     const activity = context?.activity as any;
     const channelId: string = activity?.channelId ?? 'msteams';
     const channel: Channel = { id: channelId, name: channelId };
@@ -116,57 +112,16 @@ export function buildRequest(
 }
 
 /**
- * Warm the exporter's token cache for BOTH blueprint and agentic-instance
- * identities. The exporter partitions spans by (agentId, tenantId); a group
- * without a cached token is silently dropped.
- */
-export async function ensureObservabilityToken(
-    context: TurnContext,
-    authorization: Authorization
-): Promise<void> {
-    const tenantId = getTenantId(context);
-    if (!tenantId) return;
-    const identities = Array.from(
-        new Set(
-            [getAgentId(context), getAgentBlueprintId(context)].filter(
-                (id): id is string => !!id
-            )
-        )
-    );
-    for (const agentId of identities) {
-        try {
-            await AgenticTokenCacheInstance.RefreshObservabilityToken(
-                agentId,
-                tenantId,
-                context,
-                authorization,
-                [OBSERVABILITY_SCOPE]
-            );
-            if (process.env.Use_Custom_Resolver === 'true') {
-                const token = AgenticTokenCacheInstance.getObservabilityToken(agentId, tenantId);
-                if (!token) throw new Error('Observability token refresh returned no cached token');
-                tokenCache.set(createAgenticTokenCacheKey(agentId, tenantId), token);
-            }
-        } catch {
-            console.warn(
-                '[observability] Token refresh failed; spans for this turn may be dropped.'
-            );
-        }
-    }
-}
-
-/**
  * Wrap proactive / scheduled work so it carries the same tenant+agent baggage
  * inbound `/api/messages` turns get from the hosting middleware. Without this,
  * spans emitted from `continueConversation` and cron handlers have no identity
- * and the exporter discards them.
+ * and the exporter discards them. Export tokens are acquired app-only by the
+ * resolver in `otel.ts`, so no per-turn token warm-up is needed.
  */
 export async function runWithObservabilityContext<T>(
     context: TurnContext,
-    authorization: Authorization,
     work: () => Promise<T>
 ): Promise<T> {
-    await ensureObservabilityToken(context, authorization);
     return runWithTurnBaggage(context, work);
 }
 
@@ -184,15 +139,14 @@ export function getCurrentTurnContext(): TurnContext | undefined {
  * Build the A365 baggage scope and publish the turn so every span created by
  * `work` — including ones started deeper in the call tree — lands in the same
  * (agentId, tenantId) identity group the exporter partitions on.
- *
- * Callers are responsible for warming the observability token first.
  */
 export async function runWithTurnBaggage<T>(
     context: TurnContext,
     work: () => Promise<T>,
     sessionDescription?: string
 ): Promise<T> {
-    let builder = BaggageBuilderUtils.fromTurnContext(new BaggageBuilder(), context);
+    // The distro accepts missing tenant IDs at runtime; hosting types its getter as optional.
+    let builder = BaggageBuilderUtils.fromTurnContext(new BaggageBuilder(), context as TurnContextLike);
     if (sessionDescription) builder = builder.sessionDescription(sessionDescription);
     const scope = builder.build();
     try {

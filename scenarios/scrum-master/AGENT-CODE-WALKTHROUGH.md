@@ -6,7 +6,9 @@ for flow diagrams, see [`docs/design.md`](docs/design.md).
 
 ## 1. Entry point and request authentication
 
-[`src/index.ts`](src/index.ts) loads `.env`, installs scenario logging,
+[`src/index.ts`](src/index.ts) first imports [`src/otel.ts`](src/otel.ts),
+which loads `.env` and configures the Microsoft OpenTelemetry distro before any
+SDK, HTTP or OpenAI module loads. It then installs scenario logging,
 prints the startup configuration summary and creates the Express server.
 Before listening it validates schedule bounds and required live Jira settings;
 invalid configuration exits nonzero rather than serving a misleading healthy
@@ -41,16 +43,15 @@ that handler; installation-update events have their own route.
 
 For a message, the application:
 
-1. Attempts observability token warm-up; failures are logged and do not block
-   the scenario turn.
-2. Wraps dispatch in `runWithTurnBaggage`.
-3. Best-effort captures the sender's conversation reference for proactive
+1. Wraps dispatch in `runWithTurnBaggage`. Export tokens are acquired
+   app-only by the telemetry exporter, so there is no per-turn token warm-up.
+2. Best-effort captures the sender's conversation reference for proactive
    delivery. Live mode stores it through the roster service; mock mode keeps
    its roster in-memory.
-4. Routes `activity.value.action` prefixes `standup.`, `reconcile.`,
+3. Routes `activity.value.action` prefixes `standup.`, `reconcile.`,
    `blocker.` and `meeting.` to the corresponding card handlers.
-5. Routes recognized slash commands through `handlers/commands.ts`.
-6. Sends nonempty free text to `handlers/answer.ts` by default.
+4. Routes recognized slash commands through `handlers/commands.ts`.
+5. Sends nonempty free text to `handlers/answer.ts` by default.
 
 The routing is important: ordinary sprint questions do **not** go through
 `getClient()` and its generic MCP assistant.
@@ -185,12 +186,15 @@ event creation through the configured Calendar server.
 
 ## 7. Observability and logging
 
-[`src/client.ts`](src/client.ts) configures the service name
-`Scrum Master Sample Agent`, initializes `OpenAIAgentsTraceInstrumentor`,
-and selects the custom token resolver or the built-in agentic token cache.
+[`src/otel.ts`](src/otel.ts) configures the Microsoft OpenTelemetry distro
+with the service name `Scrum Master Sample Agent`, OpenAI Agents
+instrumentation, and the app-only export token resolver in
+[`src/observability-token-service.ts`](src/observability-token-service.ts).
+[`src/index.ts`](src/index.ts) installs the distro's A365 hosting middleware
+and drains telemetry on shutdown.
 [`src/observability.ts`](src/observability.ts) supplies runtime identity,
-baggage and invoke/tool scope helpers. Missing identity/token information may
-skip observability without blocking the user flow.
+baggage and invoke/tool scope helpers. Missing identity information skips
+these scopes without blocking the user flow.
 
 The generic client wraps inference in `InferenceScope`, records input/output
 messages and finish reasons, and disposes the scope in `finally`. It does

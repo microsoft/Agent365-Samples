@@ -8,8 +8,6 @@ configDotenv();
 
 import { TurnState, AgentApplication, TurnContext, MemoryStorage } from '@microsoft/agents-hosting';
 import { Activity, ActivityTypes } from '@microsoft/agents-activity';
-import { AgenticTokenCacheInstance } from '@microsoft/agents-a365-observability-hosting'
-import { getObservabilityAuthenticationScope } from '@microsoft/agents-a365-runtime';
 
 // Notification Imports
 import '@microsoft/agents-a365-notifications';
@@ -17,8 +15,7 @@ import { AgentNotificationActivity, NotificationType, createEmailResponseActivit
 
 import axios from 'axios';
 import { Client, getClient, getToollessEmailClient } from './client';
-import { ensureObservabilityToken, runWithTurnBaggage } from './observability';
-import tokenCache, { createAgenticTokenCacheKey } from './token-cache';
+import { runWithTurnBaggage } from './observability';
 
 // Scrum Master Assistant extensions
 import { tryHandleCommand } from './handlers/commands';
@@ -62,13 +59,12 @@ export class MyAgent extends AgentApplication<TurnState> {
   async handleAgentMessageActivity(turnContext: TurnContext, state: TurnState): Promise<void> {
     const value = turnContext.activity.value as { action?: string } | undefined;
     if (value?.action?.startsWith('standup.')) {
+      // Standup submits capture their own reply reference; refresh the roster in background.
       const preparationContext = new TurnContext(turnContext.adapter, turnContext.activity, turnContext.identity);
       setImmediate(() => {
-        this.prepareTurn(preparationContext, true).catch(error =>
+        this.refreshConversationReference(preparationContext).catch(error =>
           console.warn('[SMA] Background standup turn preparation failed:', (error as Error).message));
       });
-    } else {
-      await this.prepareTurn(turnContext);
     }
 
     // Every dispatch branch must run inside baggage so spans carry identity.
@@ -77,25 +73,6 @@ export class MyAgent extends AgentApplication<TurnState> {
       () => this.dispatchTurn(turnContext, state),
       'Initial onboarding session'
     );
-  }
-
-  private async prepareTurn(turnContext: TurnContext, refreshReference = false): Promise<void> {
-    // Warm the observability token cache for both blueprint + agentic-instance
-    // identities before any handler runs so spans this turn have a chance of
-    // binding to MAC Activity.
-    try {
-      await ensureObservabilityToken(turnContext, this.authorization as any);
-    } catch {
-      console.warn('[SMA] ensureObservabilityToken failed (non-fatal).');
-    }
-
-    try {
-      await this.preloadObservabilityToken(turnContext);
-    } catch {
-      console.warn('[SMA] preloadObservabilityToken failed (non-fatal).');
-    }
-
-    if (refreshReference) await this.refreshConversationReference(turnContext);
   }
 
   private async refreshConversationReference(turnContext: TurnContext): Promise<void> {
@@ -190,58 +167,7 @@ export class MyAgent extends AgentApplication<TurnState> {
     }
   }
 
-  /**
-   * Preloads or refreshes the Observability token used by the Agent 365 Observability exporter.
-   *
-   * Behavior:
-   * - If the environment variable `Use_Custom_Resolver` is set to `true`, this method exchanges an
-   *   AAU token using the agent's authorization and stores it in the local `tokenCache`, keyed by
-   *   `agentId`/`tenantId` via `createAgenticTokenCacheKey`.
-   * - Otherwise, it refreshes the built-in `AgenticTokenCacheInstance` by invoking
-   *   `RefreshObservabilityToken`, which is used by the default token resolver configured in the client.
-   *
-   * Notes:
-   * - Token acquisition failures are non-fatal for this sample and should not block the user flow.
-   * - `agentId` and `tenantId` are derived from the current `TurnContext` activity recipient.
-   * - Uses `getObservabilityAuthenticationScope()` to obtain the exporter auth scopes.
-   *
-   * @param turnContext The current turn context containing activity and identity metadata.
-   */
-  private async preloadObservabilityToken(turnContext: TurnContext): Promise<void> {
-    const agentId = turnContext?.activity?.recipient?.agenticAppId ?? '';
-    const tenantId = turnContext?.activity?.recipient?.tenantId ?? '';
-
-    // Set Use_Custom_Resolver === 'true' to use a custom token resolver and a custom token cache (see token-cache.ts).
-    // Otherwise: use the default AgenticTokenCache via RefreshObservabilityToken.
-    if (process.env.Use_Custom_Resolver === 'true') {
-      const aauToken = await this.authorization.exchangeToken(turnContext, 'agentic', {
-        scopes: getObservabilityAuthenticationScope()
-      });
-
-      console.log('Preloaded Observability token.');
-      const cacheKey = createAgenticTokenCacheKey(agentId, tenantId);
-      tokenCache.set(cacheKey, aauToken?.token || '');
-    } else {
-      // Preload/refresh the observability token into the built-in AgenticTokenCache.
-      // We don't immediately need the token here, and if acquisition fails we continue (non-fatal for this demo sample).
-      await AgenticTokenCacheInstance.RefreshObservabilityToken(
-        agentId,
-        tenantId,
-        turnContext,
-        this.authorization,
-        getObservabilityAuthenticationScope()
-      );
-    }
-  }
-
   async handleAgentNotificationActivity(context: TurnContext, state: TurnState, agentNotificationActivity: AgentNotificationActivity) {
-    try {
-      await ensureObservabilityToken(context, this.authorization as any);
-      await this.preloadObservabilityToken(context);
-    } catch {
-      console.warn('[SMA] observability token warm-up failed (non-fatal).');
-    }
-
     await runWithTurnBaggage(context, async () => {
       switch (agentNotificationActivity.notificationType) {
         case NotificationType.EmailNotification:

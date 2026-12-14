@@ -190,7 +190,7 @@ test('real proactive helper transport failures leave close-report delivery uncer
                     } });
                 } },
             } },
-            '../observability': { runWithObservabilityContext: async (_context, _authorization, logic) => logic() },
+            '../observability': { runWithObservabilityContext: async (_context, logic) => logic() },
         });
         const f = reportFixture({ smOnly: true, proactive: sendProactive });
         const result = await f.runSprintCloseReport();

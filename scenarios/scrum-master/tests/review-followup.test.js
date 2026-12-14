@@ -35,8 +35,6 @@ function agentStubs(overrides = {}) {
             MemoryStorage: class {},
         },
         '@microsoft/agents-activity': { ActivityTypes: {} },
-        '@microsoft/agents-a365-observability-hosting': { AgenticTokenCacheInstance: {} },
-        '@microsoft/agents-a365-runtime': { getObservabilityAuthenticationScope: () => ['test-scope'] },
         '@microsoft/agents-a365-notifications': {
             NotificationType: {},
             createEmailResponseActivity: text => ({ text }),
@@ -52,7 +50,7 @@ function agentStubs(overrides = {}) {
     };
 }
 
-test('standup entry acknowledges without waiting for token warmup or conversation-reference Graph work', async () => {
+test('standup entry acknowledges without waiting for conversation-reference Graph work', async () => {
     const { CloudAdapter, TurnContext } = require('@microsoft/agents-hosting');
     const { Activity } = require('@microsoft/agents-activity');
     const sessions = require('../src/services/session-store');
@@ -75,14 +73,14 @@ test('standup entry acknowledges without waiting for token warmup or conversatio
         } },
         '../cards/standup-request.card': { buildStandupSubmittedCard: value => value },
     }, async standup => {
-        for (const blocked of ['tokens', 'reference']) {
+        for (const blocked of ['reference']) {
             const session = sessions.upsertSession({
                 standupId: `entry-${blocked}`, sprintName: 'Entry test', state: 'open',
                 expectedResponders: new Set(['dev', 'pending']),
                 itemsByAssignee: new Map([['dev', [{ key: 'TEAM-1' }]]]),
                 responses: new Map(),
             });
-            let release, entered, referenceWrites = 0, tokenCalls = 0, baggages = 0;
+            let release, entered, referenceWrites = 0, baggages = 0;
             const pending = new Promise(resolve => { release = resolve; });
             const started = new Promise(resolve => { entered = resolve; });
             const messages = [];
@@ -90,11 +88,6 @@ test('standup entry acknowledges without waiting for token warmup or conversatio
                 './client': {},
                 './handlers/standup': standup,
                 './observability': {
-                    ensureObservabilityToken: async context => {
-                        assert.equal(context.activity.from.aadObjectId, 'dev');
-                        tokenCalls++;
-                        if (blocked === 'tokens') { entered(); await pending; }
-                    },
                     runWithTurnBaggage: async (_context, work) => { baggages++; return work(); },
                 },
                 './services/team-roster': { upsertConversationReference: async context => {
@@ -104,7 +97,6 @@ test('standup entry acknowledges without waiting for token warmup or conversatio
                 } },
             }), async ({ MyAgent }) => {
                 const agent = new MyAgent();
-                agent.preloadObservabilityToken = async () => {};
                 const adapter = new CloudAdapter({});
                 adapter.sendActivities = async (_context, activities) => {
                     messages.push(...activities.map(activity => activity.text));
@@ -140,21 +132,15 @@ test('standup entry acknowledges without waiting for token warmup or conversatio
                     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
                     sessions.removeSession(session.standupId);
                 }
-                assert.equal(tokenCalls, 1);
                 assert.equal(referenceWrites, 1);
             });
         }
-        assert.equal(responseClaims, 2);
+        assert.equal(responseClaims, 1);
     });
     if (originalStandup) require.cache[standupFilename] = originalStandup;
 });
 
 test('email draft client has no tools, MCP servers or handoffs and never registers them', async () => {
-    const builder = {
-        withService() { return this; },
-        withExporterOptions() { return this; },
-        withTokenResolver() { return this; },
-    };
     await withModule('../src/client.ts', {
         dotenv: { configDotenv() {} },
         '@openai/agents': {
@@ -172,16 +158,8 @@ test('email draft client has no tools, MCP servers or handoffs and never registe
                 addToolServersToAgent() { throw new Error('Email must never register MCP'); }
             },
         },
-        '@microsoft/agents-a365-observability-hosting': { AgenticTokenCacheInstance: {} },
-        '@microsoft/agents-a365-observability': {
-            ObservabilityManager: { configure: callback => { callback(builder); return { start() {} }; } },
-            Agent365ExporterOptions: class {},
-        },
-        '@microsoft/agents-a365-observability-extensions-openai': {
-            OpenAIAgentsTraceInstrumentor: class { enable() {} },
-        },
+        '@microsoft/opentelemetry': {},
         './openai-config': { configureOpenAIClient() {}, getModelName: () => 'offline-model' },
-        './token-cache': {},
         './observability': {
             buildAgentDetails: () => undefined,
             withInvokeAgentScope: async (_context, _prompt, work) => work(),
@@ -235,44 +213,47 @@ test('email retrieval is one fixed Graph read and only the tool-less client sees
     });
 });
 
-test('cache outcomes, resolver errors and preload logs never reveal identities, keys or tokens', async () => {
+test('observability export resolver accepts only app-only agent tokens and never logs them', async t => {
+    const agentId = '22222222-2222-4222-8222-222222222222';
+    const tenantId = '11111111-1111-4111-8111-111111111111';
+    const jwt = claims => ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
+    const appClaims = {
+        idtyp: 'app', azp: agentId, tid: tenantId, aud: 'api://9b975845-388f-4429-889e-eab1ef63949c',
+        exp: Math.floor(Date.now() / 1000) + 3600,
+    };
+    let issued = jwt(appClaims), assertions = 0, fetches = 0;
     const output = [];
-    const originalLog = console.log, originalError = console.error;
-    const previous = process.env.Use_Custom_Resolver;
-    console.log = console.error = (...args) => output.push(args.join(' '));
-    process.env.Use_Custom_Resolver = 'true';
-    try {
-        await withModule('../src/token-cache.ts', {}, async cache => {
-            const key = cache.createAgenticTokenCacheKey('private-agent', 'private-tenant');
-            cache.default.set(key, 'private-token');
-            assert.equal(cache.tokenResolver('private-agent', 'private-tenant'), 'private-token');
-            assert.equal(cache.tokenResolver('missing-agent', 'missing-tenant'), null);
-            const get = cache.default.get;
-            cache.default.get = () => { throw new Error(key); };
-            assert.equal(cache.tokenResolver('private-agent', 'private-tenant'), null);
-            cache.default.get = get;
-            await withModule('../src/agent.ts', agentStubs({
-                './client': {},
-                './token-cache': cache,
-            }), async ({ MyAgent }) => {
-                const agent = new MyAgent();
-                agent.authorization.exchangeToken = async () => ({ token: 'private-token' });
-                await agent.preloadObservabilityToken({
-                    activity: { recipient: { agenticAppId: 'private-agent', tenantId: 'private-tenant' } },
-                });
-            });
-        });
-        assert.match(output.join('\n'), /cached/);
-        assert.match(output.join('\n'), /miss/);
-        assert.match(output.join('\n'), /Error resolving/);
-        assert.match(output.join('\n'), /Preloaded/);
-        assert.doesNotMatch(output.join('\n'), /private-|missing-|agentic-token/);
-    } finally {
-        console.log = originalLog;
-        console.error = originalError;
-        if (previous === undefined) delete process.env.Use_Custom_Resolver;
-        else process.env.Use_Custom_Resolver = previous;
-    }
+    for (const method of ['log', 'warn', 'error']) t.mock.method(console, method, (...args) => output.push(args.join(' ')));
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+        fetches++;
+        assert.equal(url, `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`);
+        const body = new URLSearchParams(init.body);
+        assert.equal(body.get('grant_type'), 'client_credentials');
+        assert.equal(body.get('client_id'), agentId);
+        assert.equal(body.get('client_assertion'), 'fmi-assertion');
+        return new Response(JSON.stringify({ access_token: issued, token_type: 'Bearer' }), { status: 200 });
+    });
+    const { createAppTokenResolver } = require('../src/observability-token-service.ts');
+    const resolve = createAppTokenResolver(() => ({
+        getAgenticApplicationToken: async (tenant, agent) => {
+            assert.deepEqual([tenant, agent], [tenantId, agentId]);
+            assertions++;
+            return 'fmi-assertion';
+        },
+    }));
+    const [first, concurrent] = await Promise.all([resolve(agentId, tenantId), resolve(agentId, tenantId)]);
+    assert.equal(first, issued);
+    assert.equal(concurrent, issued);
+    assert.equal(await resolve(agentId, tenantId), issued);
+    assert.equal(fetches, 1, 'one in-flight acquisition, then served from cache');
+    assert.equal(assertions, 1);
+
+    const delegated = createAppTokenResolver(() => ({ getAgenticApplicationToken: async () => 'fmi-assertion' }));
+    issued = jwt({ ...appClaims, scp: 'user_impersonation' });
+    await assert.rejects(delegated(agentId, tenantId), /requires an app-only token/);
+    await assert.rejects(delegated(agentId, tenantId), /backoff/);
+    await assert.rejects(resolve('not-a-guid', tenantId), /Invalid observability export identity/);
+    assert.doesNotMatch(output.join('\n'), /fmi-assertion|eyJ|user_impersonation/);
 });
 
 test('both timer callbacks reject cross-host redirects without forwarding the internal token', async () => {

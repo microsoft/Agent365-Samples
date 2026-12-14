@@ -15,13 +15,14 @@ An autonomous **Scrum Master** built on the [Microsoft Agent 365 SDK](https://gi
 5. [First live proof](#first-live-proof)
 6. [Try each capability](#try-each-capability)
 7. [Configuration reference](#configuration-reference)
-8. [Internal HTTP endpoints](#internal-http-endpoints)
-9. [SharePoint schema](#sharepoint-schema)
-10. [Reset the demo](#reset-the-demo)
-11. [Troubleshooting](#troubleshooting)
-12. [Deploy to Azure](#deploy-to-azure)
-13. [Known limitations](#known-limitations)
-14. [Support · Contributing · Trademarks · License](#support)
+8. [Observability](#observability)
+9. [Internal HTTP endpoints](#internal-http-endpoints)
+10. [SharePoint schema](#sharepoint-schema)
+11. [Reset the demo](#reset-the-demo)
+12. [Troubleshooting](#troubleshooting)
+13. [Deploy to Azure](#deploy-to-azure)
+14. [Known limitations](#known-limitations)
+15. [Support · Contributing · Trademarks · License](#support)
 
 ## What it does
 
@@ -43,23 +44,19 @@ Fast path (mock standup): **Node.js and npm are required.** Jira and roster data
 
 | Requirement | Needed for | Notes |
 |---|---|---|
-| **Node.js ≥ 22** | Agent host | Required by the OpenAI Agents SDK; use a current LTS |
+| **Node.js 22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+** | Agent host | Required by `@microsoft/opentelemetry` 1.6.0 and the OpenAI Agents SDK (`node --version`) |
 | **Azure OpenAI or OpenAI API key** | Q&A + calendar tool | `gpt-4o` recommended |
 | Atlassian Cloud (free) | Live Jira mode | Skip if `JIRA_MODE=mock`. [Sign up](https://www.atlassian.com/software/jira/free) |
 | Microsoft 365 dev tenant | Live SharePoint mode | Skip if you only exercise the Q&A path |
 | Agent 365 CLI | Deploying to Teams | Not needed for local Playground testing |
 
-The agent uses OpenAI Agents SDK 0.7.x to match the Agent 365 OpenAI adapters, OpenAI 6.x, and Zod 4.6.6 or later. Keep these dependencies compatible when upgrading; older Zod releases are affected by [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+The agent uses the Agent 365 SDK v3 (`3.0.0`) notifications, runtime and tooling packages with Microsoft 365 Agents SDK hosting/activity 1.10.x. OpenAI Agents SDK stays on 0.7.x because the v3 Agent 365 OpenAI tooling extension requires `@openai/agents` `^0.7.0`; it is used with OpenAI 6.x and Zod 4.6.6 or later. Keep these dependencies compatible when upgrading; older Zod releases are affected by [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+
+Telemetry uses the [Microsoft OpenTelemetry distro](https://www.npmjs.com/package/@microsoft/opentelemetry) (`@microsoft/opentelemetry` 1.6.0). The retired `@microsoft/agents-a365-observability*` packages are not used. See [Observability](#observability).
 
 The Zod override applies to SDK transitive consumers too, removing their vulnerable nested 3.25.75 copy. Offline tests exercise the real hosting/activity message, card, semantic-action and feedback schemas, including invalid input rejection, in addition to the OpenAI tool/output schemas.
 
-The hosting package's MSAL dependency is overridden to patched 7.1.2+ for [GHSA-xcx6-jx8p-x3h5](https://github.com/advisories/GHSA-xcx6-jx8p-x3h5), because hosting 1.9.1 pins affected MSAL 5.6.0. The separate Graph device-code MSAL dependency is unchanged. Offline compatibility tests cover hosting client-credentials and OBO calls.
-
-OpenTelemetry's Node SDK is pinned through an override to patched 0.217.x for [GHSA-q7rr-3cgh-j5r3](https://github.com/advisories/GHSA-q7rr-3cgh-j5r3); this also selects its patched Prometheus exporter without changing the agent's exporter configuration.
-
-Its optional Jaeger propagator is overridden to 2.9.0+ for [GHSA-45rx-2jwx-cxfr](https://github.com/advisories/GHSA-45rx-2jwx-cxfr). This does not enable Jaeger propagation; it keeps the installed dependency safe if explicitly selected.
-
-The 0.217.x OTLP transformer's protobuf runtime is overridden to 8.6.6+ to avoid the affected 8.0.1 release. Offline tests serialize real A365 spans through that patched runtime; older 7.x consumers retain their own compatible version.
+The hosting package's MSAL dependency is overridden to patched 7.1.2+ for [GHSA-xcx6-jx8p-x3h5](https://github.com/advisories/GHSA-xcx6-jx8p-x3h5). The separate Graph device-code MSAL dependency is unchanged. Offline compatibility tests cover hosting client-credentials and OBO calls.
 
 Until the package feed serves `follow-redirects` 1.16.2, the package pins the official MIT-licensed release at immutable Git commit `7130c835c45e71dcce25fcc999febe14c97ef64d` and shares that version with Axios. A loopback-only regression test verifies normal and cross-realm sensitive-header arrays. Replace the Git source with the patched registry release once it is available; do not downgrade Axios or suppress [GHSA-mrwp-f3q8-3g9p](https://github.com/advisories/GHSA-mrwp-f3q8-3g9p).
 
@@ -273,11 +270,26 @@ Every scenario-specific env var — see [`.env.template`](.env.template) for the
 | `NIGHTLY_CRON` | `0 0 19 * * *` | Local scheduler | UTC cron — default = 00:30 IST daily |
 | `STANDUP_CUTOFF_HOURS` | `4` | Standup | Positive hours before automatic summary; must convert to a Node timer delay of 1–2,147,483,647 ms. Multi-day cutoffs are supported; invalid explicit values fail startup |
 | `TIMEZONE` | `Asia/Kolkata` | Local dates | Card labels, mid-sprint date gate, meeting-slot search; both cron schedulers evaluate in UTC independently of this setting |
-| `SPRINT_REPORT_LOOKBACK_DAYS` | `7` | Sprint close | Automatic close reports only consider sprints that ended within this many days (1–365), so sprints closed before deployment are not replayed. Keep it longer than the nightly interval; report older sprints with `sprintId=<n>`. Invalid explicit values fail startup |
+| `SPRINT_REPORT_LOOKBACK_DAYS` | `7` | Sprint close | Rolling end-date window (1–365 days) for automatic close-report selection; it is not a deployment cutoff. A sprint that ended inside the window is still reported after a fresh deployment when it has no `sent` or `claimed` delivery row. Older sprints are never selected automatically; report them with `sprintId=<n>`. Keep it longer than the nightly interval. Invalid explicit values fail startup |
 | `WARN_TODO_PCT` | `0.40` | Warn | Trip if this fraction of committed points is still `To Do`; finite fraction in `[0,1]`, not a whole-number percentage |
 | `WARN_SPRINT_PROGRESS_PCT` | `0.50` | Warn | Trip only after this fraction of sprint duration has elapsed; finite fraction in `[0,1]` |
 | `LOCAL_CRON` | `true` | Dev | Set `false` in prod once Azure Function timers are wired up |
 | `INTERNAL_TRIGGER_TOKEN` | *(none)* | Timer endpoints | Shared secret in the `x-internal-token` header |
+
+## Observability
+
+[`src/otel.ts`](src/otel.ts) configures the [Microsoft OpenTelemetry distro](https://www.npmjs.com/package/@microsoft/opentelemetry) before any SDK, HTTP or OpenAI module loads. It enables the distro's OpenAI Agents instrumentation, and [`src/index.ts`](src/index.ts) installs the distro's A365 hosting middleware so every inbound turn carries caller, tenant and agent baggage. [`src/observability.ts`](src/observability.ts) adds the scenario's `invoke_agent`, `execute_tool` and proactive-turn scopes.
+
+Agent 365 is the only remote telemetry destination. The bootstrap ignores ambient OTLP collector endpoints, keeps Azure Monitor off and disables distro SDKStats. With export off (the default), spans go to the local console exporter.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ENABLE_A365_OBSERVABILITY_EXPORTER` | `false` | Set `true` to export spans to Agent 365 over the S2S route. Required in any deployed or dev-tunnel environment for MAC Activity to show turns. |
+| `A365_OBSERVABILITY_LOG_LEVEL` | *(none)* | Distro A365 logging (`info` / `warn` / `error`) for debugging export failures. |
+
+To enable export, grant the agent `Agent365.Observability.OtelWrite` **application** permission with admin consent, then set `ENABLE_A365_OBSERVABILITY_EXPORTER=true`. [`src/observability-token-service.ts`](src/observability-token-service.ts) uses the hosting connection (the blueprint credential) to get an app-only Observability token for the exporting agent instance. It does not use the user's Graph or MCP token, rejects delegated tokens, and never logs token values. Telemetry is not persisted to disk.
+
+Spans must be tagged with the runtime agent instance (`activity.recipient.agenticAppId`), not the blueprint ID; otherwise MAC Activity stays empty even when export succeeds. An HTTP 200 from the exporter is not proof of ingestion. See [design.md §10](docs/design.md#10-observability) for Defender troubleshooting.
 
 ## Internal HTTP endpoints
 
@@ -452,6 +464,11 @@ Do not delete or reset a claim merely because a timer/card action was retried.
   Both report kinds use the existing list schema; no new column migration is
   needed. When upgrading on the T-2 day, inspect Teams for summaries sent by an
   older version without a claim and record them as `sent` before enabling retries.
+  Automatic sprint-close selection is a rolling end-date window
+  (`SPRINT_REPORT_LOOKBACK_DAYS`, default 7), not a deployment cutoff: after a
+  fresh deployment, a sprint that ended inside the window is still reported if it
+  has no `sent` or `claimed` row. Sprints that ended earlier are never selected
+  automatically; report them with `sprintId=<n>`.
 - **Risk warnings:** `SMA_SprintRisks.RiskKey` is indexed and unique
   (`<sprintId>#<UTC-date>`). Delivery conditionally claims `pending` as `claimed`
   before sending, then records `delivered`. Pause workers and run
@@ -471,11 +488,6 @@ Do not delete or reset a claim merely because a timer/card action was retried.
   `ResponseKey` before enabling uniqueness. Existing duplicates or mismatched
   identities stop migration before any response rows change; inspect and reconcile
   those records manually, then rerun. Do not delete accepted rows merely to retry.
-  Automatic selection only considers active and closed sprints that ended within
-  `SPRINT_REPORT_LOOKBACK_DAYS` (default 7), so a board's pre-deployment history
-  is never replayed. Within that window it skips already delivered/claimed sprints
-  and selects the newest remaining unreported (or explicitly failed) one, so an
-  already reported newer sprint cannot starve a recently missed one.
 - **Meeting booking:** `SMA_Blockers.State` is conditionally claimed from `open`
   to `booking`, then set to `booked` after a confirmed booking. An uncertain
   Calendar result, including malformed verification output, retains `booking`;

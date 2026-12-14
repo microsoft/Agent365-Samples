@@ -56,11 +56,6 @@ function loadCalendar(overrides = {}) {
 function loadGenericClient(overrides = {}) {
     const filename = path.resolve(__dirname, '../src/client.ts');
     const original = Module._load;
-    const builder = {
-        withService() { return this; },
-        withExporterOptions() { return this; },
-        withTokenResolver() { return this; },
-    };
     const stubs = {
         dotenv: { configDotenv() {} },
         '@openai/agents': { ...sdk, run: overrides.run ?? sdk.run },
@@ -69,17 +64,8 @@ function loadGenericClient(overrides = {}) {
                 async addToolServersToAgent(...args) { await overrides.register(...args); }
             },
         },
-        '@microsoft/agents-a365-observability-hosting': { AgenticTokenCacheInstance: {} },
-        '@microsoft/agents-a365-observability': {
-            ObservabilityManager: { configure: callback => { callback(builder); return { start() {} }; } },
-            Agent365ExporterOptions: class {},
-            InferenceOperationType: { CHAT: 'chat' },
-        },
-        '@microsoft/agents-a365-observability-extensions-openai': {
-            OpenAIAgentsTraceInstrumentor: class { enable() {} },
-        },
+        '@microsoft/opentelemetry': { InferenceOperationType: { CHAT: 'chat' } },
         './openai-config': { configureOpenAIClient() {}, getModelName: () => 'gpt-4o', isAzureOpenAI: () => false },
-        './token-cache': {},
         './observability': {
             buildAgentDetails: () => undefined,
             withInvokeAgentScope: async (_context, _prompt, work) => work(),

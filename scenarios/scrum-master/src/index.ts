@@ -1,10 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// IMPORTANT: Load environment variables FIRST before any other imports
-// This ensures all config is available when packages initialize at import time
-import { configDotenv } from 'dotenv';
-configDotenv();
+// Configure the Microsoft OpenTelemetry distro (and load .env) before any SDK,
+// HTTP or OpenAI module is imported so they can be instrumented.
+import { setObservabilityConnection } from './otel';
 
 import { installConsoleLogging } from './util/logger';
 installConsoleLogging();
@@ -45,6 +44,7 @@ process.on('uncaughtException', (err) => {
 });
 
 import { AuthConfiguration, authorizeJWT, CloudAdapter, loadAuthConfigFromEnv, Request } from '@microsoft/agents-hosting';
+import { configureA365Hosting, shutdownMicrosoftOpenTelemetry, type HostingAdapterLike } from '@microsoft/opentelemetry';
 import express, { Response } from 'express'
 
 // Only explicit local development permits anonymous hosting.
@@ -56,6 +56,16 @@ if (!isDevelopment && !authConfig.clientId?.trim()) {
 }
 
 import { agentApplication } from './agent';
+
+// Hosting-layer observability middleware applies caller/tenant/agent baggage to
+// every inbound turn; the export token resolver uses the adapter's connection.
+const sharedAdapter = agentApplication.adapter as CloudAdapter;
+setObservabilityConnection(() => sharedAdapter.connectionManager.getDefaultConnection());
+// Hosting allows a missing activity tenant ID; the distro middleware handles this at runtime.
+configureA365Hosting(sharedAdapter as unknown as HostingAdapterLike, {
+  enableBaggage: true,
+  enableOutputLogging: true,
+});
 
 // SMA extensions
 import { triggerStandup } from './handlers/standup';
@@ -217,12 +227,30 @@ try {
   process.exit(1);
 }
 
-server.listen(port, host, () => {
+const listener = server.listen(port, host, () => {
   console.log(`\nServer listening on ${host}:${port} for appId ${authConfig.clientId} debug ${process.env.DEBUG}`)
 }).on('error', async (err: unknown) => {
   console.error(err);
   process.exit(1);
 }).on('close', async () => {
   console.log('Server closed');
-  process.exit(0);
+  // Drain buffered spans before exiting.
+  try {
+    await shutdownMicrosoftOpenTelemetry();
+    process.exit(0);
+  } catch (error) {
+    console.error('Telemetry shutdown failed:', error);
+    process.exit(1);
+  }
 });
+
+let shuttingDown = false;
+function closeServer(): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  listener.close();
+}
+
+// OpenAI tracing defers process exit only while another signal handler is registered.
+process.on('SIGINT', closeServer);
+process.on('SIGTERM', closeServer);

@@ -12,7 +12,7 @@
  */
 
 import { AzureOpenAI } from 'openai';
-import { setDefaultOpenAIClient, setOpenAIAPI, setTracingDisabled } from '@openai/agents';
+import { setDefaultOpenAIClient, setOpenAIAPI } from '@openai/agents';
 
 /**
  * Determines if Azure OpenAI should be used based on environment variables.
@@ -74,12 +74,9 @@ export function configureOpenAIClient(): void {
 
     // Azure OpenAI requires Chat Completions API (not Responses API)
     setOpenAIAPI('chat_completions');
-
-    // IMPORTANT: @openai/agents built-in tracing exporter instantiates a plain OpenAI client
-    // that requires OPENAI_API_KEY. When using Azure OpenAI we don't have that key, and we
-    // already ship traces via a365Observability, so disable the built-in tracer.
-    setTracingDisabled(true);
-    console.log('[OpenAI Config] @openai/agents built-in tracing disabled (using a365Observability instead)');
+    // Tracing stays enabled: the Microsoft OpenTelemetry distro (otel.ts) replaces the
+    // @openai/agents trace processors, so the built-in OpenAI exporter (which would need
+    // OPENAI_API_KEY) is never used.
   } else if (process.env.OPENAI_API_KEY) {
     console.log('[OpenAI Config] Using standard OpenAI API');
     // Standard OpenAI uses OPENAI_API_KEY automatically

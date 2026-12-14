@@ -18,21 +18,35 @@ test('patched Jaeger propagator ignores malformed headers and retains valid trac
     assert.equal(trace.getSpanContext(valid).traceId, '11111111111111111111111111111111');
 });
 
-test('patched OpenTelemetry SDK preserves A365 scope initialization and export processing offline', async () => {
-    const keys = ['ENABLE_A365_OBSERVABILITY_EXPORTER', 'OTEL_METRICS_EXPORTER', 'OTEL_LOGS_EXPORTER'];
+test('Microsoft OpenTelemetry bootstrap emits A365 scopes locally and ignores ambient collectors', async () => {
+    const http = require('node:http');
+    const { once } = require('node:events');
+    const { createRequire } = require('node:module');
+    const requests = [];
+    const collector = http.createServer((req, res) => { requests.push(req.url); req.resume(); res.end('{}'); })
+        .listen(0, '127.0.0.1');
+    await once(collector, 'listening');
+    const endpoint = `http://127.0.0.1:${collector.address().port}`;
+    const keys = ['ENABLE_A365_OBSERVABILITY_EXPORTER', 'OTEL_NODE_RESOURCE_DETECTORS', 'OTEL_EXPORTER_OTLP_ENDPOINT',
+        'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', 'MICROSOFT_OTEL_SDKSTATS_DISABLED', 'OTEL_TRACES_SAMPLER'];
     const previous = keys.map(key => process.env[key]);
-    process.env.ENABLE_A365_OBSERVABILITY_EXPORTER = 'false';
-    process.env.OTEL_METRICS_EXPORTER = 'none';
-    process.env.OTEL_LOGS_EXPORTER = 'none';
-    const { ConsoleSpanExporter } = require('@opentelemetry/sdk-trace-base');
+    Object.assign(process.env, {
+        ENABLE_A365_OBSERVABILITY_EXPORTER: 'false',
+        OTEL_NODE_RESOURCE_DETECTORS: 'none',
+        // The distro's default rate-limited sampler drops spans until it accrues credit.
+        OTEL_TRACES_SAMPLER: 'always_on',
+        OTEL_EXPORTER_OTLP_ENDPOINT: endpoint,
+        OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: `${endpoint}/v1/traces`,
+        MICROSOFT_OTEL_SDKSTATS_DISABLED: 'false',
+    });
+    // Capture the distro's local console exporter, which is used while A365 export is off.
+    const distroRequire = createRequire(require.resolve('@microsoft/opentelemetry'));
+    const { ConsoleSpanExporter } = distroRequire('@opentelemetry/sdk-trace-base');
     const captured = [];
     const exporter = mock.method(ConsoleSpanExporter.prototype, 'export', (spans, callback) => {
         captured.push(...spans);
         callback({ code: 0 });
     });
-    const { ObservabilityManager } = require('@microsoft/agents-a365-observability');
-    const manager = ObservabilityManager.configure(builder => builder.withService('Offline compatibility', '1.0'));
-    const obs = require('../src/observability.ts');
     const context = {
         activity: {
             channelId: 'msteams', conversation: { id: 'offline-sdk-validation' },
@@ -43,27 +57,22 @@ test('patched OpenTelemetry SDK preserves A365 scope initialization and export p
             from: { aadObjectId: '55555555-5555-4555-8555-555555555555' },
         },
     };
+    const { shutdownMicrosoftOpenTelemetry } = require('@microsoft/opentelemetry');
     try {
-        manager.start();
+        require('../src/otel.ts');
+        assert.equal(process.env.OTEL_EXPORTER_OTLP_ENDPOINT, undefined, 'inherited collector endpoints are cleared');
+        assert.equal(process.env.MICROSOFT_OTEL_SDKSTATS_DISABLED, 'true');
+        const obs = require('../src/observability.ts');
         await obs.runWithTurnBaggage(context, () => obs.withInvokeAgentScope(context, 'offline input', () =>
             obs.withExecuteToolScope('offline_tool', { value: 1 }, async () => 'offline output')));
-        await manager.shutdown();
+        await shutdownMicrosoftOpenTelemetry();
         const semantic = captured.filter(span => span.attributes['gen_ai.operation.name']);
         assert.deepEqual(semantic.map(span => span.attributes['gen_ai.operation.name']).sort(), ['execute_tool', 'invoke_agent']);
         assert.ok(semantic.every(span => span.attributes['gen_ai.agent.id'] === context.activity.recipient.agenticAppId));
-        const { createRequire } = require('node:module');
-        const sdkRequire = createRequire(require.resolve('@opentelemetry/sdk-node'));
-        const transformerRequire = createRequire(sdkRequire.resolve('@opentelemetry/otlp-transformer'));
-        const [major, minor, patch] = transformerRequire('protobufjs/package.json').version.split('.').map(Number);
-        assert.ok(major > 8 || (major === 8 && (minor > 6 || (minor === 6 && patch >= 6))));
-        const { ProtobufTraceSerializer } = sdkRequire('@opentelemetry/otlp-transformer');
-        const serialized = ProtobufTraceSerializer.serializeRequest(semantic);
-        assert.ok(serialized instanceof Uint8Array);
-        assert.ok(serialized.length > 0);
-        assert.equal(ProtobufTraceSerializer.deserializeResponse(new Uint8Array()).partialSuccess, undefined);
+        assert.deepEqual(requests, [], 'no telemetry may reach an ambient collector, even at shutdown');
     } finally {
-        await manager.shutdown();
         exporter.mock.restore();
+        await new Promise(resolve => collector.close(resolve));
         keys.forEach((key, index) => {
             if (previous[index] === undefined) delete process.env[key];
             else process.env[key] = previous[index];
