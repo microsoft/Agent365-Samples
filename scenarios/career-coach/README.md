@@ -1,3 +1,15 @@
+<!--
+---
+name: "Career Coach Scenario Agent - Node.js"
+page_type: sample
+languages:
+- typescript
+products:
+- agent-365
+description: "Build an Agent 365 career coach teammate in TypeScript that maps skill gaps, recommends courses, and quizzes employees in Teams and by email."
+---
+-->
+
 # Career Coach autopilot — Agent 365 scenario sample (Node.js)
 
 An AI **Career Coach** built on the Microsoft Agent 365 SDK that runs inside Microsoft Teams **and by email**: it helps employees set a target role, maps their skill gaps, recommends courses, quizzes them proactively as they complete learning, and sends the manager wrap-up email — all backed by SharePoint state and Microsoft Graph. This is a **scenario extension** on top of the base [OpenAI + Node.js sample-agent](../../nodejs/openai/sample-agent); see that folder for A365 SDK primer material (user identity, install events, typing indicators).
