@@ -329,7 +329,7 @@ export async function runSprintCloseReport(opts?: { force?: boolean; sprintId?: 
         .sort((a, b) => (a.startDate ? Date.parse(a.startDate) : Infinity) - (b.startDate ? Date.parse(b.startDate) : Infinity))[0];
     const markdown = buildSprintReportMarkdown({ sprint, stories, subtasks, blockers, tz, nextSprintName: nextSprint?.name });
     // Post inline in the configured Teams channel — no SharePoint upload.
-    const configRows = await findByField<TeamsConfigFields>('teamsConfig', 'Title', 'primary').catch(() => []);
+const configRows = await findByField<TeamsConfigFields>('teamsConfig', 'Title', 'primary');
     const channelRefRaw = configRows[0]?.fields?.ConversationRef;
     const claimId = await claimSprintReport(sprint.id);
     if (!claimId) return { uploaded: false, note: `Sprint ${sprint.name} report already delivered or claimed; no duplicate sent.` };
