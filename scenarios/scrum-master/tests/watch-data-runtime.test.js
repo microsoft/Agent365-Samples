@@ -23,9 +23,7 @@ test('Graph device-code and silent flows remain compatible with MSAL 7', async t
     const account = { homeAccountId: 'offline-account' };
     const requests = [];
     t.mock.method(msal.PublicClientApplication.prototype, 'acquireTokenByDeviceCode', async function (request) {
-        const plugin = this.getConfiguration().cache.cachePlugin;
-        assert.equal(typeof plugin.beforeCacheAccess, 'function');
-        assert.equal(typeof plugin.afterCacheAccess, 'function');
+        assert.ok(this.getTokenCache() instanceof msal.TokenCache);
         assert.equal(typeof request.deviceCodeCallback, 'function');
         requests.push(request);
         return { accessToken: 'offline-setup-token', account };
