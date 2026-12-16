@@ -52,11 +52,6 @@ export class PerplexityClient {
    */
   async invokeAgent(userMessage: string): Promise<string> {
     try {
-      console.log(
-        "🤖 Invoking Perplexity agent with user message:",
-        userMessage
-      );
-
       const response = await this.client.chat.completions.create({
         model: this.model, // e.g. "sonar" / "sonar-pro"
         messages: [
@@ -113,9 +108,8 @@ export class PerplexityClient {
 
       return `${answer.trim()}${formattedSources}`;
     } catch (error) {
-      console.error("Perplexity agent error:", error);
-      const err = error as any;
-      return `Error: ${err?.message || String(err)}`;
+      console.error("Perplexity request failed.");
+      throw error;
     }
   }
 }

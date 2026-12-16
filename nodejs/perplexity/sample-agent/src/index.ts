@@ -6,6 +6,13 @@ import { configDotenv } from "dotenv";
 
 configDotenv();
 
+// A365 Observability — best-effort instrumentation (verify against official sample)
+import { initializeObservability, shutdownObservability } from "./observability";
+
+initializeObservability(() =>
+  (agentApplication.adapter as CloudAdapter).connectionManager.getDefaultConnection(),
+);
+
 import {
   AuthConfiguration,
   authorizeJWT,
@@ -91,7 +98,7 @@ const server = express();
 server.use(express.json());
 
 // Health endpoint - placed BEFORE auth middleware so it doesn't require authentication
-server.get("/health", (_req: Request, res: Response) => {
+server.get(["/health", "/api/health"], (_req: Request, res: Response) => {
   res.status(200).json({
     status: "healthy",
     timestamp: new Date().toISOString(),
@@ -100,19 +107,19 @@ server.get("/health", (_req: Request, res: Response) => {
 
 server.use(authorizeJWT(authConfig));
 
-server.post("/api/messages", (req: Request, res: Response) => {
+server.post("/api/messages", async (req: Request, res: Response) => {
   const adapter = agentApplication.adapter as CloudAdapter;
-  adapter.process(req, res, async (context) => {
+  await adapter.process(req, res, async (context) => {
     await agentApplication.run(context);
   });
 });
 
 const port = Number(process.env["PORT"]) || 3978;
 const host = isProduction ? "0.0.0.0" : "127.0.0.1";
-server
+const listener = server
   .listen(port, host, async () => {
     console.log(
-      `\nServer listening on ${host}:${port} for appId ${authConfig.clientId || process.env["connections__serviceConnection__settings__clientId"]} debug ${process.env["DEBUG"]}`,
+      `\nServer listening on ${host}:${port}; JWT validation ${isProduction ? "enabled" : "local-development mode"}`,
     );
   })
   .on("error", async (err: unknown) => {
@@ -123,5 +130,19 @@ server
     console.log("Server closed - cleaning up timers");
     clearInterval(resyncTimer);
     presenceKeepAlive.stop();
-    process.exit(0);
   });
+
+// A365 Observability — best-effort instrumentation (verify against official sample)
+async function shutdown() {
+  clearInterval(resyncTimer);
+  presenceKeepAlive.stop();
+  listener.close();
+  try {
+    await shutdownObservability();
+  } catch {
+    console.error("Unable to flush A365 telemetry during shutdown.");
+    process.exitCode = 1;
+  }
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
