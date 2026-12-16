@@ -15,7 +15,7 @@ import {
   type AgentDetails,
   type UserDetails,
 } from "@microsoft/opentelemetry";
-import { observabilityEnabled, resolveTurnIdentity } from "./observability";
+import { isTracingEnabled, resolveTurnIdentity } from "./observability";
 import { PerplexityClient } from "./perplexityClient";
 
 const SYSTEM_PROMPT_TEMPLATE = `You are a helpful assistant. Keep answers concise. The user's name is {userName}.
@@ -95,9 +95,10 @@ export async function handleMessage(context: TurnContext): Promise<void> {
       process.env["PERPLEXITY_MODEL"] || "sonar",
       systemPrompt,
     );
-    const identity = observabilityEnabled ? resolveTurnIdentity(activity) : undefined;
+    const tracingEnabled = isTracingEnabled();
+    const identity = tracingEnabled ? resolveTurnIdentity(activity) : undefined;
     if (!identity) {
-      if (observabilityEnabled) {
+      if (tracingEnabled) {
         console.warn("Skipping A365 tracing: no valid runtime agent/tenant identity.");
       }
       await context.sendActivity(await client.invokeAgent(userMessage));

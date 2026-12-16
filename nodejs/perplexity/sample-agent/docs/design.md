@@ -9,7 +9,7 @@ This sample demonstrates an agent built using Perplexity AI as the orchestrator.
 - Perplexity API integration
 - Search-augmented generation
 - Citation handling
-- MCP tool integration
+- Perplexity provider-side web search (no MCP tool integration)
 - Microsoft Agent 365 observability
 
 ## Architecture
@@ -37,6 +37,9 @@ This sample demonstrates an agent built using Perplexity AI as the orchestrator.
 ```
 
 ## Key Components
+
+### src/otel.ts
+`src/index.ts` imports this bootstrap before the agent. It initializes `@microsoft/opentelemetry` with `a365.useS2SEndpoint: true` and a dedicated app-only token resolver. Export is opt-in; business authentication is independent. Manual scopes use the distro's `A365Request`, `AgentDetails`, and `UserDetails` types.
 
 ### src/client.ts
 Perplexity-specific client:
@@ -98,7 +101,11 @@ CLIENT_ID=...
 TENANT_ID=...
 
 # Observability
-ENABLE_OBSERVABILITY=true
+ENABLE_A365_OBSERVABILITY_EXPORTER=true
+AGENT365_OBS_TENANT_ID=<<YOUR_TENANT_ID>>
+AGENT365_OBS_AGENT_ID=<<YOUR_AGENT_INSTANCE_CLIENT_ID>>
+AGENT365_OBS_BLUEPRINT_CLIENT_ID=<<YOUR_BLUEPRINT_CLIENT_ID>>
+AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
 ```
 
 ## Message Flow
@@ -116,7 +123,7 @@ ENABLE_OBSERVABILITY=true
 {
   "dependencies": {
     "@microsoft/agents-hosting": "^0.0.1",
-    "@microsoft/agents-a365-observability": "^0.0.1",
+    "@microsoft/opentelemetry": "1.6.0",
     "express": "^4.18.0"
   }
 }

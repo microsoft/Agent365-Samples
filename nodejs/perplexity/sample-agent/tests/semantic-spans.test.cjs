@@ -27,7 +27,6 @@ useMicrosoftOpenTelemetry({
   a365: { enabled: true, enableObservabilityExporter: false, useS2SEndpoint: true },
 });
 const telemetry = require("../dist/observability");
-telemetry.observabilityEnabled = true;
 const { handleMessage } = require("../dist/agent");
 const { PerplexityClient } = require("../dist/perplexityClient");
 
@@ -62,6 +61,7 @@ function context() {
 
 test("message handler emits a parented invoke/chat/output trace with real caller attribution", async (t) => {
   t.after(() => shutdownMicrosoftOpenTelemetry());
+  t.mock.method(telemetry, "isTracingEnabled", () => true);
   t.mock.method(PerplexityClient.prototype, "invokeAgent", async () => "Offline model answer");
   const turn = context();
   await handleMessage(turn);

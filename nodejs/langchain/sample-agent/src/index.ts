@@ -9,8 +9,8 @@ configDotenv();
 // Initialize Microsoft OpenTelemetry distro for observability.
 // Must be called before importing other modules so instrumentations can patch libraries.
 // See: https://github.com/microsoft/opentelemetry-distro-javascript
-import { useMicrosoftOpenTelemetry, AgenticTokenCacheInstance } from '@microsoft/opentelemetry';
-import { tokenResolver } from './token-cache';
+import { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
 
 // Console exporters are useful for local development but noisy and potentially
 // sensitive (gen-ai content) in production. Enable only outside production.
@@ -20,14 +20,14 @@ useMicrosoftOpenTelemetry({
   enableConsoleExporters,
   a365: {
     enabled: true,
-    // When Use_Custom_Resolver is true the sample populates a local token cache;
-    // otherwise agent.ts refreshes tokens into AgenticTokenCacheInstance.
-    tokenResolver: process.env.Use_Custom_Resolver === 'true'
-      ? (agentId: string, tenantId: string) => tokenResolver(agentId, tenantId) ?? ''
-      : (agentId: string, tenantId: string) => AgenticTokenCacheInstance.getObservabilityToken(agentId, tenantId) ?? '',
+    useS2SEndpoint: true,
+    enableObservabilityExporter: isObservabilityExportEnabled(),
+    durableDelivery: { enabled: false },
+    tokenResolver: createObservabilityTokenResolver(),
   },
   instrumentationOptions: {
-    langchain: {},
+    // Explicit invoke/chat/tool scopes avoid duplicate LangGraph invoke_agent spans.
+    langchain: { enabled: false },
   },
 });
 
@@ -61,12 +61,21 @@ server.post('/api/messages', (req: Request, res: Response) => {
 
 const port = Number(process.env.PORT) || 3978
 const host = isProduction ? '0.0.0.0' : '127.0.0.1';
-server.listen(port, host, async () => {
+const listener = server.listen(port, host, async () => {
   console.log(`\nServer listening on http://${host}:${port} for appId ${authConfig.clientId} debug ${process.env.DEBUG}`)
 }).on('error', async (err: unknown) => {
   console.error(err);
   process.exit(1);
 }).on('close', async () => {
   console.log('Server closed');
-  process.exit(0);
+  try {
+    await shutdownMicrosoftOpenTelemetry();
+    process.exit(0);
+  } catch (error) {
+    console.error('Telemetry shutdown failed:', error);
+    process.exit(1);
+  }
 });
+
+process.once('SIGINT', () => listener.close());
+process.once('SIGTERM', () => listener.close());

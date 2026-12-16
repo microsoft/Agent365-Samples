@@ -1,17 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// It is important to load environment variables before importing other modules
-import { configDotenv } from "dotenv";
-
-configDotenv();
-
-// A365 Observability — best-effort instrumentation (verify against official sample)
-import { initializeObservability, shutdownObservability } from "./observability";
-
-initializeObservability(() =>
-  (agentApplication.adapter as CloudAdapter).connectionManager.getDefaultConnection(),
-);
+import "./otel";
+import { shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
 
 import {
   AuthConfiguration,
@@ -138,7 +129,7 @@ async function shutdown() {
   presenceKeepAlive.stop();
   listener.close();
   try {
-    await shutdownObservability();
+    await shutdownMicrosoftOpenTelemetry();
   } catch {
     console.error("Unable to flush A365 telemetry during shutdown.");
     process.exitCode = 1;
