@@ -18,6 +18,35 @@ function load(file, mocks) {
     finally { Module._load = original; }
 }
 
+test('Graph device-code and silent flows remain compatible with MSAL 7', async t => {
+    const msal = require('@azure/msal-node');
+    const account = { homeAccountId: 'offline-account' };
+    const requests = [];
+    t.mock.method(msal.PublicClientApplication.prototype, 'acquireTokenByDeviceCode', async function (request) {
+        const plugin = this.getConfiguration().cache.cachePlugin;
+        assert.equal(typeof plugin.beforeCacheAccess, 'function');
+        assert.equal(typeof plugin.afterCacheAccess, 'function');
+        assert.equal(typeof request.deviceCodeCallback, 'function');
+        requests.push(request);
+        return { accessToken: 'offline-setup-token', account };
+    });
+    t.mock.method(msal.TokenCache.prototype, 'getAllAccounts', async () => [account]);
+    t.mock.method(msal.PublicClientApplication.prototype, 'acquireTokenSilent', async request => {
+        requests.push(request);
+        return { accessToken: 'offline-runtime-token' };
+    });
+    const graph = load('src\\services\\graph.ts', {
+        '../config': { getGraphAuthConfig: () => ({
+            clientId: '22222222-2222-4222-8222-222222222222',
+            tenantId: '11111111-1111-4111-8111-111111111111',
+        }) },
+    });
+    assert.equal(await graph.acquireTokenViaDeviceCode(), 'offline-setup-token');
+    assert.equal(await graph.acquireTokenSilentForGraph(), 'offline-runtime-token');
+    assert.equal(requests[1].account, account);
+    assert.deepEqual(requests.map(request => request.scopes), [graph.GRAPH_SCOPES, graph.GRAPH_SCOPES]);
+});
+
 test('Graph refuses ambiguous cached accounts even after successful setup sign-in', async () => {
     for (const count of [0, 1, 2]) {
         const accounts = Array.from({ length: count }, (_value, id) => ({ homeAccountId: `account-${id}` }));

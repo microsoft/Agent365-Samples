@@ -823,8 +823,10 @@ and [Microsoft 365 connector setup](https://learn.microsoft.com/en-us/defender-c
   delivery are durably claimed, and open live snapshots support restart recovery.
   Active aggregation/finalization still require one process; scale-out needs
   distributed coordination. Partially posted summaries require operator inspection.
-- **`.mstoken-cache.json` is unencrypted.** Fine for local dev; swap for
-  Key Vault or a DPAPI-backed extension in production.
+- **`.mstoken-cache.json` is unencrypted and local-development only.** Never
+  upload this developer credential cache. App Service SharePoint operations
+  fail until a separate production authentication flow is implemented; the
+  deployment instructions do not supply one.
 - **`GRAPH_CLIENT_ID` uses the shared "Microsoft Graph Command Line Tools"
   public client when blank/unset.** Tenant consent and policies still
   apply; production deployments should register their own public client.

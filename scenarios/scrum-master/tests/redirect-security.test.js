@@ -19,8 +19,7 @@ function close(server) {
     return new Promise(resolve => server.close(resolve));
 }
 
-test('official patched release strips sensitive headers across origins for normal and cross-realm arrays', async () => {
-    assert.equal(require('follow-redirects/package.json').version, '1.16.2');
+test('registry release strips sensitive headers across origins for normal and cross-realm arrays', async () => {
     const target = http.createServer((request, response) => {
         response.setHeader('content-type', 'application/json');
         response.end(JSON.stringify(request.headers));

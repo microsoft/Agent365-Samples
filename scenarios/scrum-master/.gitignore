@@ -17,6 +17,7 @@ azure-functions/src/**/*.js.map
 .env.local
 .env.*.local
 .mstoken-cache.json
+manifest/manifest.zip
 
 # generated at first `npx a365` run — contains tenant/agent IDs
 a365.generated.config.json

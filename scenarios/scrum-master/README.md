@@ -1,3 +1,15 @@
+<!--
+---
+name: "Scrum Master Scenario Agent - Node.js"
+page_type: sample
+languages:
+- typescript
+products:
+- agent-365
+description: "Build an autonomous Agent 365 Scrum Master in TypeScript that runs standups, reconciles a Jira board, chases blockers, and posts sprint reports in Teams."
+---
+-->
+
 # Scrum Master autopilot — Agent 365 scenario sample (Node.js)
 
 An autonomous **Scrum Master** built on the [Microsoft Agent 365 SDK](https://github.com/microsoft/Agent365-nodejs) that runs a scrum team's ceremonies end-to-end: daily standups, board reconciliation, blocker chase, mid-sprint risk warnings, grounded Q&A, and the sprint close report — all as proactive Adaptive Card conversations in Microsoft Teams. This is a **scenario extension** on top of the base [OpenAI + Node.js sample-agent](../../nodejs/openai/sample-agent); see that folder for A365 SDK primer material (user identity, install events, typing indicators).
@@ -56,9 +68,9 @@ Telemetry uses the [Microsoft OpenTelemetry distro](https://www.npmjs.com/packag
 
 The Zod override applies to SDK transitive consumers too, removing their vulnerable nested 3.25.75 copy. Offline tests exercise the real hosting/activity message, card, semantic-action and feedback schemas, including invalid input rejection, in addition to the OpenAI tool/output schemas.
 
-The hosting package's MSAL dependency is overridden to patched 7.1.2+ for [GHSA-xcx6-jx8p-x3h5](https://github.com/advisories/GHSA-xcx6-jx8p-x3h5). The separate Graph device-code MSAL dependency is unchanged. Offline compatibility tests cover hosting client-credentials and OBO calls.
+Both the Graph device-code client and the hosting package use MSAL Node 7.1.2+ for [GHSA-xcx6-jx8p-x3h5](https://github.com/advisories/GHSA-xcx6-jx8p-x3h5), avoiding the legacy MSAL 2.x dependency and its vulnerable UUID dependency. Offline compatibility tests cover hosting client-credentials/OBO calls and Graph cached-account/device-code flows.
 
-Until the package feed serves `follow-redirects` 1.16.2, the package pins the official MIT-licensed release at immutable Git commit `7130c835c45e71dcce25fcc999febe14c97ef64d` and shares that version with Axios. A loopback-only regression test verifies normal and cross-realm sensitive-header arrays. Replace the Git source with the patched registry release once it is available; do not downgrade Axios or suppress [GHSA-mrwp-f3q8-3g9p](https://github.com/advisories/GHSA-mrwp-f3q8-3g9p).
+Both the agent and timer packages use the registry release `follow-redirects` `^1.16.3`, shared with Axios through an override. The lockfiles include registry tarball integrity hashes; no Git download is needed. A loopback-only regression test verifies normal and cross-realm sensitive-header arrays for [GHSA-mrwp-f3q8-3g9p](https://github.com/advisories/GHSA-mrwp-f3q8-3g9p).
 
 Both packages require the registry release `cross-spawn` 7.1.2 or later within 7.x. The override applies to MCP tooling and build-tool consumers, fixing Windows batch-file argument handling in [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) and command-detection bypasses in [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f). Offline tests verify literal argument round-tripping, including quoted Windows batch commands. Dependency Review remains enabled.
 
@@ -188,7 +200,13 @@ with missing timers. Mock mode keeps its documented Jira defaults.
 npm run test-tool
 ```
 
-Or hire the agent inside your Teams tenant using the manifest in [`manifest/`](manifest) — see the [Configure Agent Testing guide](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/testing?tabs=nodejs) for the full Teams-side flow.
+Or hire the agent inside your Teams tenant. After provisioning and configuring your own blueprint and template IDs, build the tenant-specific package with the Agent 365 CLI:
+
+```powershell
+a365 publish --agent-name "Scrum Master" --aiteammate
+```
+
+This generates `manifest/manifest.zip` for upload to the Microsoft 365 admin center. The ZIP is generated locally and must never be committed; the source manifests in [`manifest/`](manifest) contain placeholders, not reusable tenant IDs. See the [Configure Agent Testing guide](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/testing?tabs=nodejs) for the full Teams-side flow.
 
 ## First live proof
 
@@ -522,6 +540,10 @@ Do not delete or reset a claim merely because a timer/card action was retried.
 
 Recommended target: **Azure App Service (Node 22 or later) + Azure Functions timers**.
 
+> **Deployment limitation:** These steps deploy the host, not a fully working live SharePoint integration. The current runtime authenticates SharePoint through the developer's local `.mstoken-cache.json`. Without a replacement production authentication flow, SharePoint-backed standups, roster, blocker and reporting operations on App Service fail with `No cached Microsoft account found…`. This sample does not implement that replacement.
+>
+> **Never upload `.mstoken-cache.json`**, `.env`, or other developer credentials. The cache contains unencrypted refresh tokens with broad delegated SharePoint/file permissions and `offline_access`; copying it to App Service is not a supported authentication solution. A `.gitignore` entry does not guarantee that deployment tools exclude the file. Deploy only from a clean staging directory and inspect the deployment package before uploading.
+
 Minimum runtime configuration:
 
 - Azure App Service (Linux, Node 22 LTS). Set `WEBSITES_PORT=3978`.
@@ -531,13 +553,14 @@ Minimum runtime configuration:
   startup, including staging, test and an unset `NODE_ENV`.
 - Health check path: `/api/health`.
 - Always-On: enabled for the long-lived agent. Use the sibling [`azure-functions/`](azure-functions) package for timer triggers and set `LOCAL_CRON=false` on the agent so only one scheduler is active.
-- `.mstoken-cache.json` — for local dev only. In production, replace `graph.ts`'s file-backed MSAL cache with an Azure Key Vault-backed one (out of scope for this sample).
+- Production Graph authentication must be implemented before using SharePoint-backed features. Do not copy the developer cache into a vault as a substitute for a separately authorized production identity; choosing and implementing that flow is outside this sample.
 
 Example deployment commands (replace placeholders; no deployment validation is implied):
 
 ```powershell
-# From the scenario folder
+# Build in the scenario folder, then prepare a clean deployment staging directory.
 npm run build
+# Run from that staging directory only, after inspecting it for credentials.
 az webapp up --name <app-name> --resource-group <rg> --runtime "NODE|22-lts"
 ```
 
@@ -552,7 +575,7 @@ Set `AGENT_CALLBACK_URL=https://<your-agent-host>` (base URL, without `/api/mess
 
 ## Known limitations
 
-- **MSAL token cache is unencrypted on disk** (`.mstoken-cache.json`, git-ignored). Fine for local dev; swap for Key Vault or a DPAPI-backed extension in production.
+- **MSAL token cache is unencrypted on disk** (`.mstoken-cache.json`, git-ignored). Local development only; never upload it. Deployed SharePoint features fail until a separate production authentication flow is implemented (see [Deploy to Azure](#deploy-to-azure)).
 - **`GRAPH_CLIENT_ID` defaults to the well-known "Microsoft Graph Command Line Tools" public client** when blank/unset. This avoids creating an app for local sign-in, not tenant policy or admin consent. Register your own public client for a real deployment.
 - **Single-team by design.** The sample assumes one scrum team per process (single project key, single board, single channel). Multi-team support (per-team config, isolated Jira credentials, sharded timers) is called out as future work in [`docs/design.md#12-known-limitations--hardening-roadmap`](docs/design.md#12-known-limitations--hardening-roadmap).
 - **Proactive DMs require prior interaction.** Every squad member must have said "hi" to the agent at least once so their conversation reference is captured in `SMA_TeamMembers`.
