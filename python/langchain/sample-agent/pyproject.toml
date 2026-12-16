@@ -36,9 +36,9 @@ dependencies = [
     "typing-extensions>=4.16.0,<5",
 
     # Microsoft Agent 365 SDK packages
-    "microsoft_agents_a365_tooling>=3.0.0,<4",
+    "microsoft_agents_a365_tooling==3.0.0",
     "microsoft-opentelemetry>=1.6.1,<2",
-    "microsoft_agents_a365_notifications>=3.0.0,<4",
+    "microsoft_agents_a365_notifications==3.0.0",
 ]
 requires-python = ">=3.11"
 
