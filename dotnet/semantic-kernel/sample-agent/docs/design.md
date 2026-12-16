@@ -242,12 +242,9 @@ protected async Task OnHireMessageAsync(ITurnContext turnContext, ...)
 
 ## Observability
 
-### SK-Specific Tracing
-```csharp
-builder.AddA365Tracing(config => {
-    config.WithSemanticKernel();  // SK-specific instrumentation
-});
-```
+### Tracing setup
+
+[Program.cs](../Program.cs) calls `builder.UseMicrosoftOpenTelemetry(...)`. It enables console export in development and configures the S2S endpoint and app-only token resolver when Agent 365 export is enabled.
 
 ### Observed Operations
 - `agent.process_message` - HTTP endpoint
@@ -307,8 +304,7 @@ protected async Task TeamsMessageActivityAsync(...)
 <PackageReference Include="Microsoft.SemanticKernel" />
 <PackageReference Include="Microsoft.Agents.Builder" />
 <PackageReference Include="Microsoft.Agents.Hosting.AspNetCore" />
-<PackageReference Include="Microsoft.Agents.A365.Observability" />
-<PackageReference Include="Microsoft.Agents.A365.Observability.Extensions.SemanticKernel" />
+<PackageReference Include="Microsoft.OpenTelemetry" />
 <PackageReference Include="Microsoft.Agents.A365.Tooling.Extensions.SemanticKernel" />
 <PackageReference Include="Microsoft.Agents.A365.Notifications" />
 ```

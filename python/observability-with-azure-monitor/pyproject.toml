@@ -6,9 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "openai-agents>=0.2.6",
-    "azure-monitor-opentelemetry>=1.6.0",
-    "microsoft-agents-a365-observability-core",
-    "microsoft-agents-a365-observability-extensions-openai",
+    "microsoft-opentelemetry==1.6.0",
     "python-dotenv>=1.0.0",
 ]
 

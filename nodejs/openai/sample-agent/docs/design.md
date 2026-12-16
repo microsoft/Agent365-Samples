@@ -38,11 +38,11 @@ This sample demonstrates an agent built using the official OpenAI Agents SDK for
 ┌─────────────────────────────────────────────────────────────────┐
 │                       client.ts                                  │
 │  ┌─────────────────────────────────────────────────────────────┐│
-│  │              ObservabilityManager                            ││
-│  │  configure() → withService() → withTokenResolver()           ││
+│  │              Compatible Agent 365 SDK                        ││
+│  │  otel.ts → S2S service exporter + OBS-only app tokens         ││
 │  └─────────────────────────────────────────────────────────────┘│
 │  ┌─────────────────────────────────────────────────────────────┐│
-│  │           OpenAIAgentsTraceInstrumentor                      ││
+│  │           OpenAI Agents instrumentation                      ││
 │  │  Auto-instrumentation for OpenAI Agents SDK                  ││
 │  └─────────────────────────────────────────────────────────────┘│
 │  ┌─────────────────────────────────────────────────────────────┐│
@@ -70,13 +70,10 @@ Agent application class:
 
 ### src/client.ts
 LLM client and observability:
-- `ObservabilityManager` configuration
-- `OpenAIAgentsTraceInstrumentor` setup
+- Compatible SDK S2S exporter configured once in `src/otel.ts`
+- Existing OpenAI Agents instrumentation retained
 - `getClient()` factory function
 - `OpenAIClient` implementation with scopes
-
-### src/token-cache.ts
-Token caching utilities for observability.
 
 ## Message Flow
 
@@ -90,10 +87,10 @@ Token caching utilities for observability.
 4. MyAgent.handleAgentMessageActivity()
    │
 5. BaggageBuilder context setup
-   │  └── fromTurnContext() → sessionDescription() → correlationId()
+   │  └── typed activity adapter → fromTurnContext() → sessionDescription()
    │
-6. preloadObservabilityToken()
-   │  └── AgenticTokenCacheInstance.RefreshObservabilityToken()
+6. OBS exporter resolves its dedicated application token lazily
+   │  └── Blueprint FMI → agent client_credentials (not business OBO)
    │
 7. baggageScope.run(async () => {
    │   ├── getClient() - Create agent with MCP tools
@@ -109,34 +106,15 @@ Token caching utilities for observability.
 
 ## Observability Integration
 
-### Manager Configuration
-```typescript
-export const a365Observability = ObservabilityManager.configure((builder: Builder) => {
-  const exporterOptions = new Agent365ExporterOptions();
-  exporterOptions.maxQueueSize = 10;
+### Compatible S2S SDK Configuration (`otel.ts`)
+See the [complete startup configuration](../src/otel.ts). It initializes `useMicrosoftOpenTelemetry` with the app-only resolver and bundled OpenAI instrumentation, disables SDKStats, and does not inherit Azure Monitor or OTLP exporters.
 
-  builder
-    .withService('TypeScript OpenAI Sample Agent', '1.0.0')
-    .withExporterOptions(exporterOptions)
-    .withTokenResolver((agentId, tenantId) =>
-      AgenticTokenCacheInstance.getObservabilityToken(agentId, tenantId)
-    );
-});
-
-// Enable instrumentation
-const instrumentor = new OpenAIAgentsTraceInstrumentor({
-  enabled: true,
-  tracerName: 'openai-agent-auto-instrumentation',
-});
-
-a365Observability.start();
-instrumentor.enable();
-```
+The bootstrap rejects the retired per-request token mode. Set `ENABLE_A365_OBSERVABILITY_EXPORTER=true` only after configuring the app-only resolver and completing the OBS application permission and admin consent steps.
 
 ### InferenceScope Usage
 ```typescript
 async invokeAgentWithScope(prompt: string): Promise<string> {
-  const scope = InferenceScope.start(inferenceDetails, agentDetails, tenantDetails);
+  const scope = InferenceScope.start(request, inferenceDetails, agentDetails, userDetails);
   try {
     await scope.withActiveSpanAsync(async () => {
       response = await this.invokeAgent(prompt);
@@ -203,7 +181,11 @@ TENANT_ID=...
 CLIENT_SECRET=...
 
 # Observability
-Use_Custom_Resolver=false
+ENABLE_A365_OBSERVABILITY_EXPORTER=true
+AGENT365_OBS_TENANT_ID=<<YOUR_TENANT_ID>>
+AGENT365_OBS_AGENT_ID=<<YOUR_AGENT_INSTANCE_CLIENT_ID>>
+AGENT365_OBS_BLUEPRINT_CLIENT_ID=<<YOUR_BLUEPRINT_CLIENT_ID>>
+AGENT365_OBS_BLUEPRINT_CLIENT_SECRET=<<YOUR_BLUEPRINT_CLIENT_SECRET>>
 ```
 
 ## MCP Tool Integration
@@ -240,10 +222,9 @@ export async function getClient(authorization, authHandlerName, turnContext) {
   "dependencies": {
     "@microsoft/agents-hosting": "^0.0.1",
     "@microsoft/agents-activity": "^0.0.1",
-    "@microsoft/agents-a365-observability": "^0.0.1",
-    "@microsoft/agents-a365-observability-hosting": "^0.0.1",
-    "@microsoft/agents-a365-tooling-extensions-openai": "^0.0.1",
-    "@microsoft/agents-a365-notifications": "^0.0.1",
+    "@microsoft/opentelemetry": "1.6.0",
+    "@microsoft/agents-a365-tooling-extensions-openai": "3.0.0",
+    "@microsoft/agents-a365-notifications": "3.0.0",
     "@openai/agents": "^0.0.1",
     "express": "^4.18.0",
     "dotenv": "^16.0.0"
