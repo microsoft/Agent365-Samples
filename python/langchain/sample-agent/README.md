@@ -21,6 +21,28 @@ For comprehensive documentation and guidance on building agents with the Microso
 - Microsoft Agent 365 SDK credentials (for production / MCP tools)
 - [Node.js](https://nodejs.org/) (only if installing Agents Playground via npm; not needed if using winget)
 
+### Stable dependency compatibility
+
+The uv dependency resolver excludes prereleases except for the explicitly listed
+Azure/OpenTelemetry transitive packages required by the stable telemetry distro
+(`tool.uv.prerelease-package`). This configuration requires a uv version supporting
+per-package prerelease policies (validated with uv 0.13.7).
+A365 tooling, notifications and
+runtime use 3.x. Telemetry uses the unified `microsoft-opentelemetry` distribution
+instead of the legacy observability-core package, whose runtime 2.0.0 pin is
+incompatible with A365 3.x. Do not install the legacy package alongside the
+unified distribution. The LangChain MCP adapter constrains the supported MCP
+version; do not force individual packages with `--no-deps`.
+
+The December 16, 2026 validation used LangChain 1.5.3, LangChain OpenAI
+1.8.8, LangGraph 1.3.0, MCP adapters 0.3.2, Agents hosting/auth/activity
+1.10.0, A365 3.0.0, and unified telemetry 1.6.1. OpenAI adapter 1.8.9 requires core 1.9.4,
+which was unavailable from the configured Microsoft feed; core 1.9.2
+resolved with adapter 1.8.8. MCP adapters 0.3.2 requires MCP below 2.0.
+Stable OpenTelemetry distributions require some beta-numbered internal
+packages; those transitive requirements are not an opt-in to prerelease
+application dependencies.
+
 ---
 
 ## Quick Start — Local Development
@@ -181,6 +203,55 @@ All configuration is via environment variables (`.env` for local, App Settings f
 | `OBSERVABILITY_SERVICE_NAME` | `LangChainSampleAgent` | Service name for telemetry |
 | `OBSERVABILITY_SERVICE_NAMESPACE` | `LangChainTesting` | Namespace for telemetry |
 | `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+
+### A365 telemetry authentication
+
+This sample uses the unified Microsoft OpenTelemetry API. Telemetry uses an app-only
+token and S2S export, independently of the delegated authentication used for MCP
+tools. The host reuses its service connection to acquire an FMI assertion for
+`recipient.agentic_app_id`, then exchanges it for an Observability API token.
+Tokens are checked for matching agent, tenant, audience and expiry, cached, and
+refreshed before expiry. No delegated workload token is passed to the exporter.
+
+Invocation, individual model calls, tool calls and output messages are traced
+using SDK scopes and LangChain callbacks. The human caller comes from
+`from_property.aad_object_id`; the blueprint ID is never used as the runtime
+agent identity. Playground turns without a runtime agent identity still work,
+but do not export A365 activity.
+
+The distro's OpenAI/LangChain auto-instrumentation is explicitly disabled because
+the existing callbacks already trace model and tool calls. This preserves one
+set of semantic spans rather than exporting duplicate inference telemetry.
+
+Set `ENABLE_A365_OBSERVABILITY_EXPORTER=true` to export. For diagnostics, enable
+both `OTEL_LOG_LEVEL=INFO` and `A365_OBSERVABILITY_LOG_LEVEL=info|warn|error`.
+Successful local tests prove span structure, not tenant-side ingestion or MAC
+visibility; verify an authenticated agent turn and exporter logs separately.
+
+Run the offline regression tests without cloud credentials:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest -v test_observability test_runtime_reliability
+```
+
+### Tool discovery and delivery failures
+
+Production tool discovery uses the runtime agent's gateway assignments, not the
+local manifest. An empty gateway result therefore needs the agent's tool
+assignments checked; changing the environment to development is not a production
+fix. Discovery receives the authorization context so the SDK can acquire each
+server's audience-specific token. Server-provided headers are preserved.
+
+Authentication, server discovery (including per-audience token exchange), and
+tool loading have separate 30/60/30-second limits instead of sharing one
+30-second deadline. If initialization fails, the response explicitly reports
+that Microsoft 365 tools are unavailable and no external data was accessed.
+
+Teams delivery retries connection-establishment failures up to three attempts
+with 1- and 2-second delays. Certificate errors, HTTP errors, timeouts and
+disconnects after a connection was established are not retried, to avoid
+duplicate messages after ambiguous delivery. Retries reuse the generated reply;
+they do not repeat model or tool execution.
 
 ---
 

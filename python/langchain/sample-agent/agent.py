@@ -9,32 +9,25 @@ import logging
 
 from langchain_openai import AzureChatOpenAI, ChatOpenAI
 from langchain_core.messages import HumanMessage
+from langchain_core.callbacks import BaseCallbackHandler
 from langgraph.prebuilt import create_react_agent
 
 from mcp_tool_registration_service import McpToolRegistrationService
 
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import (
+# A365 Observability — best-effort instrumentation (verify against official sample)
+from microsoft.opentelemetry.a365.core import (
+    AgentDetails,
     BaggageBuilder,
+    CallerDetails,
+    Channel,
+    InvokeAgentScope,
+    InvokeAgentScopeDetails,
+    OutputScope,
+    Request,
+    Response,
+    UserDetails,
 )
-
-# Observability scopes — these types were added in newer SDK versions.
-# Fall back gracefully so the agent still works on older deployments.
-try:
-    from microsoft_agents_a365.observability.core import (
-        AgentDetails,
-        ExecutionType,
-        InferenceCallDetails,
-        InferenceOperationType,
-        InferenceScope,
-        InvokeAgentDetails,
-        InvokeAgentScope,
-        Request,
-        TenantDetails,
-    )
-    from microsoft_agents_a365.observability.core.models.caller_details import CallerDetails
-    _HAS_OBSERVABILITY_SCOPES = True
-except ImportError:
-    _HAS_OBSERVABILITY_SCOPES = False
+from observability_callbacks import A365Callbacks
 
 from microsoft_agents.hosting.core import Authorization, TurnContext
 
@@ -122,6 +115,7 @@ class LangChainAgent(AgentInterface):
         auth: Authorization,
         auth_handler_name: str,
         context: TurnContext,
+        callbacks: list[BaseCallbackHandler] | None = None,
     ) -> str:
         # Log the user identity
         from_prop = context.activity.from_property
@@ -153,35 +147,47 @@ class LangChainAgent(AgentInterface):
         # Get MCP tools
         tools = []
         mcp_client = None
+        tools_unavailable = False
 
         if bearer_token or auth_handler_name:
             try:
                 # Extract agent ID from the activity recipient (set by the platform).
                 recipient = context.activity.recipient
-                _app_id = getattr(recipient, "agentic_app_id", None) or "agent123"
+                _app_id = getattr(recipient, "agentic_app_id", None)
+                if not _app_id:
+                    raise ValueError("MCP discovery requires a runtime agent identity")
 
-                tools, mcp_client = await asyncio.wait_for(
-                    self.tool_service.get_mcp_tools(
-                        agentic_app_id=_app_id,
-                        auth=auth,
-                        auth_handler_name=auth_handler_name,
-                        context=context,
-                        auth_token=bearer_token,
-                    ),
-                    timeout=30.0,
+                tools, mcp_client = await self.tool_service.get_mcp_tools(
+                    agentic_app_id=_app_id,
+                    auth=auth,
+                    auth_handler_name=auth_handler_name,
+                    context=context,
+                    auth_token=bearer_token,
                 )
             except asyncio.TimeoutError:
-                logger.warning("MCP tool initialization timed out (30s) — running without tools")
+                tools_unavailable = True
+                logger.warning("An MCP authentication/discovery stage timed out; tools are unavailable")
             except Exception as e:
+                tools_unavailable = True
                 logger.error("Error during MCP tool initialization: %s", e)
         else:
             logger.info("No token and no auth handler — skipping MCP tools, running bare LLM")
+
+        if tools_unavailable:
+            personalized_prompt += (
+                "\nMCP tools are unavailable for this turn. Do not claim to have "
+                "read or changed email, calendar, or other external data. Explain "
+                "that requests requiring those tools cannot currently be completed."
+            )
 
         # Create the LangGraph React agent
         agent = create_react_agent(self.model, tools, prompt=personalized_prompt)
 
         try:
-            result = await agent.ainvoke({"messages": [HumanMessage(content=message)]})
+            result = await agent.ainvoke(
+                {"messages": [HumanMessage(content=message)]},
+                config={"callbacks": callbacks or []},
+            )
 
             # Extract the last AI message
             content = None
@@ -189,55 +195,16 @@ class LangChainAgent(AgentInterface):
                 last_message = result["messages"][-1]
                 content = getattr(last_message, "content", None) or str(last_message)
 
-            return content or "I couldn't get a response from the agent. :("
+            response = content or "I couldn't get a response from the agent. :("
+            if tools_unavailable:
+                response += (
+                    "\n\nNote: Microsoft 365 tools are currently unavailable. "
+                    "No external data was accessed or changed."
+                )
+            return response
         except Exception as e:
             logger.error("LangChain agent error: %s", e)
             return "Sorry, I encountered an error while processing your request. Please try again."
-
-    async def _invoke_agent_with_inference_scope(
-        self,
-        message: str,
-        auth: Authorization,
-        auth_handler_name: str,
-        context: TurnContext,
-    ) -> str:
-        """invoke_agent wrapped in an InferenceScope for observability."""
-        model_name = (
-            os.getenv("AZURE_OPENAI_DEPLOYMENT")
-            or os.getenv("OPENAI_MODEL", "gpt-4o")
-        )
-        provider_name = "Azure OpenAI" if os.getenv("AZURE_OPENAI_API_KEY") else "OpenAI"
-
-        inference_details = InferenceCallDetails(
-            operationName=InferenceOperationType.CHAT,
-            model=model_name,
-            providerName=provider_name,
-        )
-
-        recipient = context.activity.recipient
-        tenant_id = getattr(recipient, "tenant_id", None) or ""
-        agent_id = getattr(recipient, "agentic_app_id", None) or ""
-
-        agent_details = AgentDetails(
-            agent_id=agent_id,
-            agent_name=getattr(recipient, "name", None) or "LangChain Agent",
-            agent_description="AI assistant powered by LangChain with MCP tool integration",
-        )
-        tenant_details = TenantDetails(tenant_id=tenant_id)
-
-        with InferenceScope.start(
-            details=inference_details,
-            agent_details=agent_details,
-            tenant_details=tenant_details,
-        ) as inference_scope:
-            inference_scope.record_input_messages([message])
-
-            result = await self.invoke_agent(message, auth, auth_handler_name, context)
-
-            inference_scope.record_output_messages([result])
-            inference_scope.record_finish_reasons(["stop"])
-
-        return result
 
     async def invoke_agent_with_scope(
         self,
@@ -246,64 +213,81 @@ class LangChainAgent(AgentInterface):
         auth_handler_name: str,
         context: TurnContext,
     ) -> str:
-        # Extract identity from the activity recipient (populated by the platform).
-        recipient = context.activity.recipient
+        activity = context.activity
+        recipient = activity.recipient
         tenant_id = getattr(recipient, "tenant_id", None) or ""
         agent_id = getattr(recipient, "agentic_app_id", None) or ""
+        if (
+            os.getenv("ENABLE_OBSERVABILITY", "true").lower() != "true"
+            or not agent_id
+            or not tenant_id
+        ):
+            logger.debug("Skipping A365 scopes: tracing disabled or no runtime identity")
+            return await self.invoke_agent(message, auth, auth_handler_name, context)
 
-        # When the SDK has full observability types, wrap in InvokeAgentScope + InferenceScope.
-        # Otherwise fall back to BaggageBuilder only (older SDK on deployed App Service).
-        if _HAS_OBSERVABILITY_SCOPES:
-            agent_details = AgentDetails(
-                agent_id=agent_id,
-                agent_name=getattr(recipient, "name", None) or "LangChain Agent",
-                agent_description="AI assistant powered by LangChain with MCP tool integration",
-            )
-            tenant_details = TenantDetails(tenant_id=tenant_id)
-
-            activity = context.activity
-            invoke_details = InvokeAgentDetails(
-                details=agent_details,
-                session_id=(getattr(activity, "channel_data", None) or {}).get("sessionId", ""),
-            )
-
-            from_prop = activity.from_property
-            caller_details = CallerDetails(
-                caller_id=getattr(from_prop, "id", None) or "",
-                caller_name=getattr(from_prop, "name", None) or "",
-            )
-
-            request = Request(
-                content=message,
-                execution_type=ExecutionType.HUMAN_TO_AGENT,
-                session_id=(getattr(activity, "channel_data", None) or {}).get("sessionId", ""),
-            )
-
-            with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
-                with InvokeAgentScope.start(
-                    invoke_agent_details=invoke_details,
-                    tenant_details=tenant_details,
+        conversation_id = getattr(activity.conversation, "id", None) or activity.id
+        channel_data = activity.channel_data if isinstance(activity.channel_data, dict) else {}
+        session_id = channel_data.get("sessionId") or conversation_id
+        channel_name = activity.channel_id
+        caller = activity.from_property
+        user_details = UserDetails(
+            user_id=getattr(caller, "aad_object_id", None),
+            user_name=getattr(caller, "name", None),
+        )
+        agent_details = AgentDetails(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            agent_name=getattr(recipient, "name", None) or "LangChain Agent",
+            agentic_user_id=getattr(recipient, "agentic_user_id", None),
+            agent_blueprint_id=os.getenv("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID"),
+        )
+        request = Request(
+            content=message,
+            conversation_id=conversation_id,
+            session_id=session_id,
+            channel=Channel(name=channel_name),
+        )
+        builder = (
+            BaggageBuilder()
+            .tenant_id(tenant_id)
+            .agent_id(agent_id)
+            .agent_name(agent_details.agent_name)
+            .agent_blueprint_id(agent_details.agent_blueprint_id)
+            .agentic_user_id(agent_details.agentic_user_id)
+            .user_id(user_details.user_id)
+            .conversation_id(conversation_id)
+            .session_id(session_id)
+            .channel_name(channel_name)
+        )
+        with builder.build():
+            with InvokeAgentScope.start(
+                request=request,
+                scope_details=InvokeAgentScopeDetails(),
+                agent_details=agent_details,
+                caller_details=CallerDetails(user_details=user_details),
+            ) as invoke_scope:
+                callbacks = A365Callbacks(
                     request=request,
-                    caller_details=caller_details,
-                ) as invoke_scope:
-                    invoke_scope.record_input_messages([message])
-
-                    result = await self._invoke_agent_with_inference_scope(
-                        message=message,
-                        auth=auth,
-                        auth_handler_name=auth_handler_name,
-                        context=context,
-                    )
-
-                    invoke_scope.record_output_messages([result])
-
-                return result
-        else:
-            # Older SDK — BaggageBuilder only
-            with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
-                return await self.invoke_agent(
-                    message=message,
-                    auth=auth,
-                    auth_handler_name=auth_handler_name,
-                    context=context,
+                    agent_details=agent_details,
+                    user_details=user_details,
+                    model=os.getenv("AZURE_OPENAI_DEPLOYMENT") or os.getenv("OPENAI_MODEL", "gpt-4o"),
+                    provider="azure.ai.openai" if os.getenv("AZURE_OPENAI_API_KEY") else "openai",
                 )
+                try:
+                    result = await self.invoke_agent(
+                        message, auth, auth_handler_name, context, callbacks=[callbacks]
+                    )
+                finally:
+                    callbacks.close()
+                invoke_scope.record_output_messages(result)
+                with OutputScope.start(
+                    request=request,
+                    response=Response(messages=result),
+                    agent_details=agent_details,
+                    user_details=user_details,
+                ) as output_scope:
+                    output_scope.record_attributes({
+                        "microsoft.channel.name": channel_name,
+                        "microsoft.session.id": session_id,
+                    })
+                    return result

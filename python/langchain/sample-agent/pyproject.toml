@@ -7,38 +7,38 @@ authors = [
 ]
 dependencies = [
     # LangChain -- official packages
-    "langchain>=0.3.0",
-    "langchain-openai>=0.3.0",
-    "langgraph>=0.3.0",
-    "langchain-mcp-adapters>=0.1.0",
+    "langchain>=1.5.3,<2",
+    "langchain-openai>=1.8.8,<2",
+    "langgraph>=1.3.0,<2",
+    "langchain-mcp-adapters>=0.3.2,<0.4",
 
     # Microsoft Agents SDK - Official packages for hosting and integration
-    "microsoft-agents-hosting-aiohttp",
-    "microsoft-agents-hosting-core",
-    "microsoft-agents-authentication-msal",
-    "microsoft-agents-activity",
+    "microsoft-agents-hosting-aiohttp>=1.10.0,<2",
+    "microsoft-agents-hosting-core>=1.10.0,<2",
+    "microsoft-agents-authentication-msal>=1.10.0,<2",
+    "microsoft-agents-activity>=1.10.0,<2",
 
     # Core dependencies
-    "python-dotenv",
-    "aiohttp",
+    "python-dotenv>=1.2.4,<2",
+    "aiohttp>=3.14.5,<4",
 
     # HTTP server support for MCP servers
-    "uvicorn[standard]>=0.20.0",
-    "fastapi>=0.100.0",
+    "uvicorn[standard]>=0.56.0,<1",
+    "fastapi>=0.166.0,<1",
 
     # HTTP client
-    "httpx>=0.24.0",
+    "httpx>=0.29.0,<1",
 
     # Data validation
-    "pydantic>=2.0.0",
+    "pydantic>=2.14.4,<3",
 
     # Additional utilities
-    "typing-extensions>=4.0.0",
+    "typing-extensions>=4.16.0,<5",
 
     # Microsoft Agent 365 SDK packages
-    "microsoft_agents_a365_tooling>=0.1.0",
-    "microsoft_agents_a365_observability_core>=0.1.0",
-    "microsoft_agents_a365_notifications>=0.1.0",
+    "microsoft_agents_a365_tooling>=3.0.0,<4",
+    "microsoft-opentelemetry>=1.6.1,<2",
+    "microsoft_agents_a365_notifications>=3.0.0,<4",
 ]
 requires-python = ">=3.11"
 
@@ -49,17 +49,42 @@ name = "pypi"
 url = "https://pypi.org/simple"
 default = true
 
-# Allow pre-release versions for Microsoft Agent 365 SDK packages
-# This ensures we always get the latest features and fixes
+# Keep application dependencies stable; the telemetry distro requires these betas.
 [tool.uv]
-prerelease = "allow"
+prerelease = "disallow"
+
+[tool.uv.prerelease-package]
+azure-core-tracing-opentelemetry = "allow"
+azure-monitor-opentelemetry-exporter = "allow"
+opentelemetry-exporter-http-transport = "allow"
+opentelemetry-exporter-otlp-common = "allow"
+opentelemetry-instrumentation = "allow"
+opentelemetry-instrumentation-asgi = "allow"
+opentelemetry-instrumentation-dbapi = "allow"
+opentelemetry-instrumentation-django = "allow"
+opentelemetry-instrumentation-fastapi = "allow"
+opentelemetry-instrumentation-flask = "allow"
+opentelemetry-instrumentation-httpx = "allow"
+opentelemetry-instrumentation-logging = "allow"
+opentelemetry-instrumentation-openai-v2 = "allow"
+opentelemetry-instrumentation-psycopg2 = "allow"
+opentelemetry-instrumentation-requests = "allow"
+opentelemetry-instrumentation-urllib = "allow"
+opentelemetry-instrumentation-urllib3 = "allow"
+opentelemetry-instrumentation-wsgi = "allow"
+opentelemetry-semantic-conventions = "allow"
+opentelemetry-util-genai = "allow"
+opentelemetry-util-http = "allow"
 
 [project.optional-dependencies]
 dev = [
     # For development and testing
-    "pytest>=7.0.0",
-    "pytest-asyncio>=0.21.0",
+    "pytest>=9.2.0,<10",
+    "pytest-asyncio>=1.5.0,<2",
 ]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 
 [build-system]
 requires = ["setuptools>=61.0", "wheel"]

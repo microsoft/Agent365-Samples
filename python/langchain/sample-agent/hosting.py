@@ -4,6 +4,7 @@
 # --- Imports ---
 import asyncio
 import os
+from aiohttp import ClientConnectorError, ClientConnectorCertificateError, ClientConnectorSSLError
 
 # Import our agent interface
 from agent_interface import AgentInterface
@@ -37,10 +38,8 @@ from microsoft_agents_a365.notifications.models import (
     EmailResponse
 )
 
-from microsoft_agents_a365.runtime.environment_utils import (
-    get_observability_authentication_scope,
-)
-from token_cache import cache_agentic_token
+# A365 Observability — best-effort instrumentation (verify against official sample)
+from token_cache import OBS_TOKENS
 
 import logging
 logger = logging.getLogger(__name__)
@@ -53,6 +52,7 @@ class MyAgent(AgentApplication):
         agents_sdk_config = load_configuration_from_env(os.environ)
 
         connection_manager = MsalConnectionManager(**agents_sdk_config)
+        self._obs_connection_manager = connection_manager
         storage = MemoryStorage()
         super().__init__(
             options=ApplicationOptions(
@@ -61,7 +61,6 @@ class MyAgent(AgentApplication):
                     connection_manager=connection_manager
                 ),
             ),
-            connection_manager=connection_manager,
             authorization=Authorization(
                 storage,
                 connection_manager,
@@ -82,6 +81,36 @@ class MyAgent(AgentApplication):
 
         self._setup_handlers()
 
+    async def _send_activity(self, context: TurnContext, activity: Activity | str):
+        for attempt in range(3):
+            try:
+                return await context.send_activity(activity)
+            except (ClientConnectorCertificateError, ClientConnectorSSLError):
+                raise
+            except ClientConnectorError:
+                if attempt == 2:
+                    logger.error("Teams connector connection failed after 3 attempts")
+                    raise
+                logger.warning(
+                    "Teams connector connection failed before delivery; retrying (%d/3)",
+                    attempt + 1,
+                )
+                await asyncio.sleep(2 ** attempt)
+
+    async def _setup_observability_token(self, context: TurnContext) -> None:
+        if (
+            os.getenv("ENABLE_OBSERVABILITY", "true").lower() != "true"
+            or os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false").lower() != "true"
+        ):
+            return
+        recipient = context.activity.recipient
+        agent_id = getattr(recipient, "agentic_app_id", None) or ""
+        tenant_id = getattr(recipient, "tenant_id", None) or ""
+        try:
+            await OBS_TOKENS.prefetch(self._obs_connection_manager, tenant_id, agent_id)
+        except Exception as error:
+            logger.warning("App-only telemetry token acquisition failed: %s", error)
+
     def _setup_handlers(self):
         """Set up activity handlers for the agent."""
         # Only enforce auth when AUTH_HANDLER_NAME is configured.
@@ -94,7 +123,7 @@ class MyAgent(AgentApplication):
                 "Welcome to the Agent 365 SDK Sample Agent!\n\n"
                 "You can ask me to perform various tasks or provide information."
             )
-            await context.send_activity(Activity(type=ActivityTypes.message, text=help_message))
+            await self._send_activity(context, Activity(type=ActivityTypes.message, text=help_message))
 
         # Handle agent install / uninstall events
         @self.activity("installationUpdate")
@@ -108,30 +137,30 @@ class MyAgent(AgentApplication):
                 getattr(from_prop, "id", "(unknown)") if from_prop else "(unknown)",
             )
             if action == "add":
-                await context.send_activity("Thank you for hiring me! Looking forward to assisting you in your professional journey!")
+                await self._send_activity(context, "Thank you for hiring me! Looking forward to assisting you in your professional journey!")
             elif action == "remove":
-                await context.send_activity("Thank you for your time, I enjoyed working with you.")
+                await self._send_activity(context, "Thank you for your time, I enjoyed working with you.")
 
         @self.activity("message", **handler_config, rank=2)
         async def message_handler(context: TurnContext, _: TurnState):
             """Handle message activities."""
             user_message = context.activity.text
             if not user_message or not user_message.strip():
-                await context.send_activity("Please send me a message and I'll help you!")
+                await self._send_activity(context, "Please send me a message and I'll help you!")
                 return
 
             # Send an immediate ack before the LLM work begins.
-            await context.send_activity("Got it — working on it…")
+            await self._send_activity(context, "Got it — working on it…")
 
             # Send typing indicator immediately.
-            await context.send_activity(Activity(type="typing"))
+            await self._send_activity(context, Activity(type="typing"))
 
             # Background loop refreshes the "..." animation every ~4s.
             async def _typing_loop():
                 while True:
                     try:
                         await asyncio.sleep(4)
-                        await context.send_activity(Activity(type="typing"))
+                        await self._send_activity(context, Activity(type="typing"))
                     except asyncio.CancelledError:
                         break
                     except Exception as loop_err:
@@ -140,22 +169,7 @@ class MyAgent(AgentApplication):
 
             typing_task = asyncio.create_task(_typing_loop())
             try:
-                # Exchange and cache the agentic token for the observability exporter
-                if self.auth_handler_name:
-                    try:
-                        recipient = context.activity.recipient
-                        tenant_id = getattr(recipient, "tenant_id", None) or ""
-                        agent_id = getattr(recipient, "agentic_app_id", None) or ""
-                        obs_token = await self.auth.exchange_token(
-                            context,
-                            scopes=get_observability_authentication_scope(),
-                            auth_handler_id=self.auth_handler_name,
-                        )
-                        if obs_token and obs_token.token:
-                            cache_agentic_token(tenant_id, agent_id, obs_token.token)
-                            logger.info("Agentic token cached for observability exporter")
-                    except Exception as token_err:
-                        logger.warning("Failed to exchange/cache observability token: %s", token_err)
+                await self._setup_observability_token(context)
 
                 response = await self.agent.invoke_agent_with_scope(
                     message=user_message,
@@ -164,11 +178,10 @@ class MyAgent(AgentApplication):
                     context=context,
                 )
 
-                await context.send_activity(Activity(type=ActivityTypes.message, text=response))
             except Exception:
                 error_id = os.urandom(8).hex()
                 logger.exception("Error processing message. error_id=%s", error_id)
-                await context.send_activity(
+                response = (
                     f"Sorry, I encountered an internal error while processing your message. "
                     f"Please try again later. Reference ID: {error_id}"
                 )
@@ -178,6 +191,7 @@ class MyAgent(AgentApplication):
                     await typing_task
                 except asyncio.CancelledError:
                     pass
+            await self._send_activity(context, Activity(type=ActivityTypes.message, text=response))
 
         @self.agent_notification.on_agent_notification(
             channel_id=ChannelId(channel="agents", sub_channel="*"),
@@ -190,6 +204,7 @@ class MyAgent(AgentApplication):
             notification_activity: AgentNotificationActivity,
         ):
             """Handle agent notifications."""
+            await self._setup_observability_token(context)
             notification_type = notification_activity.notification_type
             logger.info("Received agent notification of type: %s", notification_type)
 
@@ -212,7 +227,7 @@ class MyAgent(AgentApplication):
                     notification_message, self.auth, self.auth_handler_name, context
                 )
 
-            await context.send_activity(response)
+            await self._send_activity(context, response)
 
     async def email_notification_handler(
         self,
@@ -244,7 +259,7 @@ class MyAgent(AgentApplication):
             response_activity.entities = []
 
         response_activity.entities.append(EmailResponse.create_email_response_activity(response))
-        await context.send_activity(response_activity)
+        await self._send_activity(context, response_activity)
 
     async def word_comment_notification_handler(
         self,
@@ -253,7 +268,7 @@ class MyAgent(AgentApplication):
     ):
         """Handle Word comment notifications."""
         if not hasattr(notification_activity, "wpx_comment") or not notification_activity.wpx_comment:
-            await context.send_activity("I could not find the Word notification details.")
+            await self._send_activity(context, "I could not find the Word notification details.")
             return
 
         try:
@@ -282,7 +297,7 @@ class MyAgent(AgentApplication):
                 response_message, self.auth, self.auth_handler_name, context
             )
 
-            await context.send_activity(response)
+            await self._send_activity(context, response)
         except Exception as e:
             logger.error("Error processing Word comment notification: %s", e)
-            await context.send_activity("Unable to process the Word comment at this time.")
+            await self._send_activity(context, "Unable to process the Word comment at this time.")

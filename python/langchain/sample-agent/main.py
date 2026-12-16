@@ -3,8 +3,6 @@
 
 # Internal imports
 import os
-from hosting import MyAgent
-from agent import LangChainAgent
 
 # Server imports
 from aiohttp.web import Application, Request, Response, run_app
@@ -16,8 +14,9 @@ from microsoft_agents.hosting.core.authorization import AgentAuthConfiguration
 from microsoft_agents.hosting.aiohttp import start_agent_process, jwt_authorization_middleware
 
 # Microsoft Agent 365 Observability Imports
-from microsoft_agents_a365.observability.core.config import configure
-from token_cache import get_cached_agentic_token
+# A365 Observability — best-effort instrumentation (verify against official sample)
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from token_cache import OBS_TOKENS
 
 # Load environment variables from .env file
 from dotenv import load_dotenv
@@ -34,7 +33,6 @@ ms_agents_logger.addHandler(logging.StreamHandler())
 ms_agents_logger.setLevel(logging.INFO)
 
 observability_logger = logging.getLogger("microsoft_agents_a365.observability")
-observability_logger.setLevel(logging.ERROR)
 
 logger = logging.getLogger(__name__)
 
@@ -154,26 +152,36 @@ def start_server(agent_app: AgentApplication):
 def main():
     """Main function to run the sample agent application."""
     if os.getenv("ENABLE_OBSERVABILITY", "true").lower() == "true":
-        def token_resolver(agent_id: str, tenant_id: str) -> str | None:
-            """Resolve cached agentic token for the A365 observability exporter."""
-            return get_cached_agentic_token(tenant_id, agent_id)
-
-        status = configure(
+        use_microsoft_opentelemetry(
             service_name=os.getenv("OBSERVABILITY_SERVICE_NAME", "LangChainSampleAgent"),
             service_namespace=os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "LangChainTesting"),
-            token_resolver=token_resolver,
-            cluster_category=os.getenv("PYTHON_ENVIRONMENT", "development"),
+            enable_a365=True,
+            a365_enable_observability_exporter=(
+                os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false").lower() == "true"
+            ),
+            a365_token_resolver=OBS_TOKENS.resolve,
+            a365_use_s2s_endpoint=True,
+            a365_exporter_disable_offline_storage=True,
+            disable_logging=True,
+            disable_metrics=True,
+            # Existing callbacks provide model/tool spans; avoid duplicate instrumentation.
+            instrumentation_options={
+                "openai": {"enabled": False},
+                "openai_v2": {"enabled": False},
+                "openai_agents": {"enabled": False},
+                "langchain": {"enabled": False},
+            },
         )
-        if status:
-            logger.info(
-                "Observability configured (service=%s, a365_exporter=%s)",
-                os.getenv("OBSERVABILITY_SERVICE_NAME", "LangChainSampleAgent"),
-                os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false"),
-            )
-        else:
-            logger.warning("Observability configuration failed")
+        logger.info(
+            "Observability configured (service=%s, a365_exporter=%s)",
+            os.getenv("OBSERVABILITY_SERVICE_NAME", "LangChainSampleAgent"),
+            os.getenv("ENABLE_A365_OBSERVABILITY_EXPORTER", "false"),
+        )
     else:
         logger.info("Observability disabled (ENABLE_OBSERVABILITY=false)")
+
+    from hosting import MyAgent
+    from agent import LangChainAgent
 
     agent_application = MyAgent(LangChainAgent())
     start_server(agent_application)
