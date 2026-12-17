@@ -122,7 +122,7 @@ For a real Jira + Teams demo. Approximately 20-30 minutes end-to-end.
 
 ### 2. Configure SharePoint
 
-Pick any SharePoint site your account can write to (a dev-tenant OneDrive-linked site is fine). The setup script will provision the lists into a `SMA_` namespace — it will never touch existing content on that site.
+Pick any SharePoint site your account can write to (a dev-tenant OneDrive-linked site is fine). The setup script creates lists in the `SMA_` namespace and does not modify other site content. If those lists already exist, it backfills key columns and enforces uniqueness on existing items; pause all workers before re-running it.
 
 ### 3. Fill `.env`
 
