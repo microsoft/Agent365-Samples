@@ -20,7 +20,8 @@
  *   - Predictable: the SM can review the roster and know exactly which words
  *     will route to which helper.
  *   - Zero latency, zero LLM cost.
- *   - No risk of misclassification landing the wrong person in the meeting.
+ *   - Keywords of three or more characters match substrings, so choose specific
+ *     phrases to reduce false matches that could invite the wrong helper.
  *
  * If a fuzzier match is desired later, add a new topic row to the roster with
  * broader keywords rather than reintroducing an LLM step.

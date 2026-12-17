@@ -177,6 +177,8 @@ npm run seed:helpers
 npm run seed:jira
 ```
 
+Helper keywords of three or more characters match substrings; use specific phrases rather than short stems that also occur in unrelated words. For an existing seeded helper roster, review your tenant-specific emails and custom keywords before rerunning `npm run seed:helpers`: it overwrites the three seed rows by topic. The running agent caches helper rows for up to 60 seconds.
+
 If you ran `npm run seed:jira`, open your Jira board and click **Start sprint** on the newly-created sprint before continuing.
 
 The seed resolves the project's enabled subtask type by ID, including `Sub-task`
@@ -411,7 +413,7 @@ Remove-Item .mstoken-cache.json      # force a fresh device-code sign-in
 # or delete the lists entirely and re-run `npm run setup:sharepoint`.
 ```
 
-To reset Jira sprint issues, use the Atlassian UI or `POST /rest/agile/1.0/sprint/{sprintId}/issue`.
+To reset Jira sprint issues, delete or transition them in the Atlassian UI. `POST /rest/agile/1.0/sprint/{sprintId}/issue` only moves issues into a sprint; it does not clear status, comments, or points.
 
 ## Troubleshooting
 

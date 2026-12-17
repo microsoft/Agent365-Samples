@@ -42,7 +42,7 @@ const COLUMN_TYPE_MAP: Record<string, object> = {
 const SEEDS: HelperRosterFields[] = [
     {
         Title: 'IT / Access / Data platform',
-        Keywords: 'powerbi, dataset, service account, dashboard, access, vpn, laptop, hardware, database, api, provisioning, license',
+        Keywords: 'powerbi, dataset, service account, dashboard, access, vpn, laptop, hardware, database, api key, api access, provisioning, license',
         HelperEmail: 'ivy@contoso.com',
         HelperDisplayName: 'Ivy (IT / Data platform)',
         IsActive: true,
@@ -56,7 +56,7 @@ const SEEDS: HelperRosterFields[] = [
     },
     {
         Title: 'Design / UX / Product',
-        Keywords: 'figma, mockup, wireframe, ux, design review, prototype, usability, user testing, spec, copy, content, layout',
+        Keywords: 'figma, mockup, wireframe, ux, design review, prototype, usability, user testing, spec review, specification, ui copy, copywriting, content, layout',
         HelperEmail: 'dana@contoso.com',
         HelperDisplayName: 'Dana (Design / UX)',
         IsActive: true,
