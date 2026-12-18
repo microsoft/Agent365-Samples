@@ -27,6 +27,7 @@ PYTHON_CONFIGS = (
     "python/crewai/sample_agent/host_agent_server.py",
     "python/crewai/sample_agent/start_with_generic_host.py",
     "python/google-adk/sample-agent/main.py",
+    "python/langchain/sample-agent/main.py",
     "python/observability-with-azure-monitor/main.py",
     "python/observability-with-langgraph/main.py",
     "python/observability-with-otlp/main.py",
@@ -78,6 +79,7 @@ def test_python_s2s_is_literal_and_preserves_resolver(path):
     resolver = lambda agent_id, tenant_id: f"token:{agent_id}:{tenant_id}"
     namespace = {
         "self": SimpleNamespace(token_resolver=resolver),
+        "OBS_TOKENS": SimpleNamespace(resolve=resolver),
         "token_resolver": resolver,
         "_resolve_observability_token": resolver,
         "os": os,
