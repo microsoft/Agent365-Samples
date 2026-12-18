@@ -93,6 +93,7 @@ test('OpenAI instrumentation observes both agent invocation and inference', () =
 for (const directory of [
   ...['openai', 'copilot-studio', 'devin', 'perplexity', 'vercel-sdk'].map(s => `nodejs/${s}/sample-agent`),
   'scenarios/chief-of-staff',
+  'scenarios/scrum-master',
 ]) {
   test(`${directory}: disabled export cannot send telemetry to ambient endpoints`, () => {
     const output = execFileSync(process.execPath, [

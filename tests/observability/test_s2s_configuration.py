@@ -44,6 +44,7 @@ NODE_CONFIGS = {
     "nodejs/vercel-sdk/sample-agent/src/otel.ts": "distro",
     "scenarios/career-coach/src/telemetry.ts": "distro",
     "scenarios/chief-of-staff/src/otel.ts": "distro",
+    "scenarios/scrum-master/src/otel.ts": "distro",
 }
 DOTNET_CONFIGS = {
     "dotnet/agent-framework/sample-agent/Program.cs": ["o.Agent365.Exporter"],
