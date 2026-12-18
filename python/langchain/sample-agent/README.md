@@ -1,3 +1,15 @@
+<!--
+---
+name: "LangChain Sample Agent - Python"
+page_type: sample
+languages:
+- python
+products:
+- agent-365
+description: "Build a LangChain agent in Python with Agent 365 observability, notifications, and MCP tools."
+---
+-->
+
 # LangChain Sample Agent - Python
 
 This sample demonstrates how to build an agent using LangChain in Python with the Microsoft Agent 365 SDK. It covers:
@@ -139,21 +151,33 @@ INFO  main: No auth handler configured — anonymous mode (Playground/local dev)
 INFO  main: No token and no auth handler — skipping MCP tools, running bare LLM
 ```
 
-### 5. Get a bearer token for MCP tools (optional)
+### 5. Test MCP tools with an agentic instance (optional)
 
-To enable MCP tool access locally, get a fresh token using the A365 CLI:
-
-```bash
-a365 develop get-token -o raw
-```
-
-Copy the output and set it in `.env`:
+Anonymous Agents Playground turns do not carry `recipient.agentic_app_id`.
+Setting a bearer token alone does not enable MCP tools in this mode.
+For the supported end-to-end MCP test, use an approved agent instance in Teams
+with the local server exposed through a dev tunnel, or deploy the server:
 
 ```env
-BEARER_TOKEN=<paste token here>
+AUTH_HANDLER_NAME=AGENTIC
+PYTHON_ENVIRONMENT=Production
+BEARER_TOKEN=
 ```
 
-The token expires in ~90 minutes. The agent detects expiry automatically and falls back to bare LLM mode.
+Configure the existing service connection, grant the instance's configured MCP
+permissions, and register the HTTPS tunnel/deployed URL plus `/api/messages` as
+the messaging endpoint. Restart the server and send a read-only tool request in
+Teams. Runtime logs should show discovery of servers and registered tools.
+
+Advanced development with agentic activities and `PYTHON_ENVIRONMENT=development`
+requires an activity carrying a real runtime agent application ID and tokens for
+each V2 audience. Set `BEARER_TOKEN` to a development discovery token so the
+sample attempts MCP initialization without an auth handler. Also set `BEARER_TOKEN_MCP_MAILTOOLS` and
+`BEARER_TOKEN_MCP_CALENDARTOOLS` to separately acquired tokens for the corresponding
+audiences in `ToolingManifest.json`. A shared token from
+`a365 develop get-token -o raw` is not sufficient proof of V2 invocation access;
+it must not be reused across different server audiences. These tokens are for
+development only, expire, and must never be committed.
 
 ---
 
@@ -191,13 +215,16 @@ All configuration is via environment variables (`.env` for local, App Settings f
 | `AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__AGENTIC__SETTINGS__SCOPES` | — | `https://graph.microsoft.com/.default` (do not change) |
 | `AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__AGENTIC__SETTINGS__ALTERNATEBLUEPRINTCONNECTIONNAME` | — | `https://graph.microsoft.com/.default` (do not change) |
 | `AUTH_HANDLER_NAME` | _(empty)_ | Empty = anonymous (Playground/local), `AGENTIC` = production |
-| `BEARER_TOKEN` | _(empty)_ | Token for MCP tool access. Get with `a365 develop get-token -o raw` |
+| `BEARER_TOKEN` | _(empty)_ | Advanced development discovery token; does not enable anonymous Playground MCP |
+| `BEARER_TOKEN_MCP_MAILTOOLS` | _(empty)_ | Development-only Mail audience token; requires agentic activity |
+| `BEARER_TOKEN_MCP_CALENDARTOOLS` | _(empty)_ | Development-only Calendar audience token; requires agentic activity |
 
 ### Server & Observability
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | `3978` | Server port (Azure sets this to `8000` automatically) |
+| `PYTHON_ENVIRONMENT` | `development` in template | Set `Production` when deployed or testing Teams via a tunnel; selects gateway discovery and per-audience OBO |
 | `ENABLE_OBSERVABILITY` | `true` | Enable OpenTelemetry tracing |
 | `ENABLE_A365_OBSERVABILITY_EXPORTER` | `false` | Send traces to A365 backend (`true` for production) |
 | `OBSERVABILITY_SERVICE_NAME` | `LangChainSampleAgent` | Service name for telemetry |
@@ -306,7 +333,7 @@ Run `agentsplayground --help` for all options.
 | Basic message | Send any text message in the Playground chat |
 | Install/uninstall | Agents Playground → Mock an Activity → Install application |
 | Typing indicator | Send a message — you should see "Got it — working on it…" then "..." animation |
-| MCP tools | Set `BEARER_TOKEN` in `.env` and restart — tools listed in server logs |
+| MCP tools | Anonymous Playground does not support MCP; use an approved Teams instance and the agentic MCP test in Quick Start step 5 |
 | User identity | Check server logs for `Turn received from user — DisplayName:` |
 
 ### Expected Playground behavior
@@ -467,13 +494,18 @@ All values below come from `a365.config.json` and `a365.generated.config.json` (
 | `CONNECTIONSMAP__0__SERVICEURL` | — | `*` |
 | `CONNECTIONSMAP__0__CONNECTION` | — | `SERVICE_CONNECTION` |
 | `AUTH_HANDLER_NAME` | — | `AGENTIC` |
+| `PYTHON_ENVIRONMENT` | — | `Production` |
 | `ENABLE_OBSERVABILITY` | — | `true` |
 | `ENABLE_A365_OBSERVABILITY_EXPORTER` | — | `true` |
 | `OBSERVABILITY_SERVICE_NAME` | — | `LangChainSampleAgent` |
 | `OBSERVABILITY_SERVICE_NAMESPACE` | — | `LangChainTesting` |
 | `LOG_LEVEL` | — | `INFO` |
 
-> **Important**: Do **not** set `BEARER_TOKEN` in production. The `AUTH_HANDLER_NAME=AGENTIC` handler acquires tokens automatically via OBO flow from the user's AAD token.
+> **Important**: Do **not** set `BEARER_TOKEN` or `BEARER_TOKEN_<SERVER>` in production.
+> Set `AUTH_HANDLER_NAME=AGENTIC` and `PYTHON_ENVIRONMENT=Production` so the SDK
+> discovers tools through the gateway and acquires per-audience tokens via the
+> agentic-user OBO flow. Development environment variables take precedence, so
+> do not leave `PYTHON_ENVIRONMENT=development` on a deployed host.
 
 ### Messaging endpoint reference
 
@@ -521,24 +553,9 @@ After `a365 deploy` and `a365 publish` complete, the following steps require bro
    https://admin.cloud.microsoft/#/agents/all/requested
    ```
 
-### Step 4: Update AGENTIC_USER_ID after approval
-
-Once the admin approves the agent instance, the agent user is created. Update `AGENTIC_USER_ID` in two places:
-
-1. Find the value in `a365.generated.config.json` → `AgenticUserId`
-
-2. Update `.env`:
-   ```env
-   AGENTIC_USER_ID=<AgenticUserId from a365.generated.config.json>
-   ```
-
-3. Update the Azure App Service Application Setting:
-   ```bash
-   az webapp config appsettings set \
-     --name <your-webapp-name> \
-     --resource-group <your-resource-group> \
-     --settings AGENTIC_USER_ID=<AgenticUserId>
-   ```
+The approved instance supplies its application and agent-user identities through
+`activity.recipient` at runtime. This sample does not read an `AGENTIC_USER_ID`
+environment variable; no post-approval environment update is required.
 
 > **Note:** The agent user creation is asynchronous — it can take a few minutes to a few hours to become searchable in Teams after the instance is approved.
 
@@ -560,23 +577,31 @@ Once the admin approves the agent instance, the agent user is created. Update `A
 
 **Cause**: Same as above — `AUTH_HANDLER_NAME=AGENTIC` with no valid AAD token.
 
-**Fix**: Clear `AUTH_HANDLER_NAME` for Playground. For production with MCP tools, provide a fresh `BEARER_TOKEN`.
+**Fix**: Clear `AUTH_HANDLER_NAME` for Playground. For production with MCP tools,
+set `AUTH_HANDLER_NAME=AGENTIC` and `PYTHON_ENVIRONMENT=Production`, keep development
+bearer-token variables unset, and test using a real Teams agentic activity.
 
 ---
 
 ### `No MCP tools discovered` / bare LLM mode
 
-**Cause**: Missing or expired `BEARER_TOKEN` and no auth handler configured.
+**Cause**: Anonymous Playground activity has no runtime agent identity, production
+is incorrectly configured as Development, or the gateway has no assigned servers.
 
-**Fix**: Either refresh `BEARER_TOKEN` with `a365 develop get-token -o raw`, or set `AUTH_HANDLER_NAME=AGENTIC` for production (requires a real AAD token from Teams).
+**Fix**: Use the agentic MCP test in Quick Start step 5. In production, verify
+`AUTH_HANDLER_NAME=AGENTIC`, `PYTHON_ENVIRONMENT=Production`, instance tool
+assignments, and granted per-audience invocation permissions.
 
 ---
 
 ### "Failed to create MCP session" error
 
-**Cause**: Expired or missing `BEARER_TOKEN` with no auth handler configured — the agent tries to connect to MCP servers with invalid credentials.
+**Cause**: Missing/expired development audience tokens or missing production
+invocation grants.
 
-**Fix**: Either refresh `BEARER_TOKEN` with `a365 develop get-token -o raw`, or set `AUTH_HANDLER_NAME=` to skip MCP tools entirely and run in bare LLM mode.
+**Fix**: In advanced development, refresh each server's audience-specific token.
+In production, keep bearer-token variables unset and verify OBO permissions.
+For anonymous Playground testing, leave `AUTH_HANDLER_NAME=` and do not expect MCP.
 
 ---
 
@@ -584,7 +609,10 @@ Once the admin approves the agent instance, the agent user is created. Update `A
 
 **Cause**: MCP server discovery and tool loading can take 10–20 seconds on first connection, especially with multiple servers.
 
-**Fix**: The sample uses a 30-second timeout (configurable in `agent.py`). If tools still time out, check network connectivity to the MCP endpoint and verify the token is valid.
+**Fix**: The sample uses separate 30/60/30-second authentication, discovery, and
+tool-loading timeouts in `mcp_tool_registration_service.py`. Check network
+connectivity and audience-specific authorization rather than supplying a shared
+production bearer token.
 
 ---
 
