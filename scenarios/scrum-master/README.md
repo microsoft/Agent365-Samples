@@ -380,7 +380,7 @@ not automatic replay.
 Query params:
 - `force=warn` — Warn only
 - `force=report` — Report only, bypasses the "sprint has ended" gate, not the per-sprint delivery guard
-- `sprintId=<n>` — Override automatic selection with an explicit sprint, including one that ended before the `SPRINT_REPORT_LOOKBACK_DAYS` window
+- `sprintId=<n>` — Override automatic selection with an explicit sprint, including one that ended before the `SPRINT_REPORT_LOOKBACK_DAYS` window. On both reporting endpoints, this must be a single digits-only positive safe integer; malformed, empty, repeated or out-of-range values return HTTP 400 before any checks, reports or delivery claims run. Omitting it preserves automatic selection.
 - `forceAlert=true` — Make Warn DM the SM regardless of thresholds (demo aid)
 
 ### `POST /api/internal/sprint-summary`

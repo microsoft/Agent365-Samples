@@ -332,7 +332,7 @@ async function startStandup(opts: StandupTriggerOptions): Promise<StandupTrigger
     if (opts.turnContext) {
         await opts.turnContext.sendActivity(
             `Started standup for **${sprint.name}** — DM'd ${sent}/${expectedResponders.size} squad member(s). ` +
-            `I'll post the summary here${unreachable.size > 0 ? ` (${unreachable.size} member(s) were unreachable — no conversation reference stored yet)` : ''} ` +
+            `I'll post the summary to the team channel (or the Scrum Master's DM if no channel is configured or channel delivery fails)${unreachable.size > 0 ? ` (${unreachable.size} member(s) were unreachable — no conversation reference stored yet)` : ''} ` +
             `once everyone's replied or by **${cutoffLocal}**.`,
         );
     }

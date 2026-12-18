@@ -283,6 +283,9 @@ test('mock standup uses fresh SDK contexts for deferred replies and summaries af
             await runTurn(undefined, async context => {
                 result = await standup.triggerStandup({ source: 'command', turnContext: context });
             });
+            const confirmation = activities.find(activity => activity.text?.startsWith('Started standup'));
+            assert.match(confirmation.text, /team channel.*Scrum Master's DM/);
+            assert.doesNotMatch(confirmation.text, /summary here/);
             assert.equal(result.sentTo, 1);
             const session = sessions.getSession(result.standupId);
             try {

@@ -281,7 +281,7 @@ export async function runSprintCloseReport(opts?: { force?: boolean; sprintId?: 
 
     // Closed sprints disappear from the active endpoint as soon as the SM completes them.
     let sprint: JiraSprint | null = null;
-    if (opts?.sprintId) sprint = await jira.getSprint(opts.sprintId);
+    if (opts?.sprintId !== undefined) sprint = await jira.getSprint(opts.sprintId);
     else if (jira.getSprints) {
         const [active, closed] = await Promise.all([jira.getSprints('active'), jira.getSprints('closed')]);
         // Only recently ended sprints are automatic candidates, so a board's

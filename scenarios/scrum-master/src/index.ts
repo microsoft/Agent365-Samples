@@ -128,6 +128,18 @@ function requireInternalToken(req: express.Request, res: Response): boolean {
   return true;
 }
 
+function readSprintId(req: express.Request, res: Response): number | undefined | null {
+  const value = req.query.sprintId;
+  if (value === undefined) return undefined;
+  if (typeof value === 'string' && /^\d+$/.test(value)) {
+    const sprintId = Number(value);
+    if (Number.isSafeInteger(sprintId) && sprintId > 0) return sprintId;
+  }
+  console.warn('[internal] Rejected invalid sprintId query parameter.');
+  res.status(400).json({ error: 'sprintId must be a single positive safe integer containing digits only.' });
+  return null;
+}
+
 server.post('/api/internal/standup-trigger', async (req, res: Response) => {
   if (!requireInternalToken(req, res)) return;
   try {
@@ -141,8 +153,9 @@ server.post('/api/internal/standup-trigger', async (req, res: Response) => {
 
 server.post('/api/internal/nightly-check', async (req, res: Response) => {
   if (!requireInternalToken(req, res)) return;
+  const sprintId = readSprintId(req, res);
+  if (sprintId === null) return;
   const force = String(req.query.force ?? '').toLowerCase();
-  const sprintId = req.query.sprintId ? Number(req.query.sprintId) : undefined;
   // `?forceAlert=true` makes the Warn check DM the SM regardless of whether the
   // thresholds actually tripped. Handy for a demo when the sprint hasn't run
   // long enough to trip organically.
@@ -194,8 +207,9 @@ server.post('/api/internal/nightly-check', async (req, res: Response) => {
 
 server.post('/api/internal/sprint-summary', async (req, res: Response) => {
   if (!requireInternalToken(req, res)) return;
+  const sprintId = readSprintId(req, res);
+  if (sprintId === null) return;
   const force = String(req.query.force ?? '').toLowerCase() === 'true';
-  const sprintId = req.query.sprintId ? Number(req.query.sprintId) : undefined;
   try {
     const result = await runSprintSummary({ force, sprintId });
     res.status(result.error ? 500 : 200).json(result);

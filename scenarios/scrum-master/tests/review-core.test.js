@@ -264,11 +264,11 @@ test('internal endpoints fail closed outside explicit development mode', async (
                 if (failWarn) throw new Error('test warn failure');
                 return {};
             } },
-            './handlers/report': { runSprintCloseReport: async () => {
-                calls.push('close'); return ceremonies.report ? ceremonies.report() : {};
+            './handlers/report': { runSprintCloseReport: async options => {
+                calls.push('close'); return ceremonies.report ? ceremonies.report(options) : {};
             } },
-            './handlers/sprint-summary': { runSprintSummary: async () => {
-                calls.push('summary'); return ceremonies.summary ? ceremonies.summary() : {};
+            './handlers/sprint-summary': { runSprintSummary: async options => {
+                calls.push('summary'); return ceremonies.summary ? ceremonies.summary(options) : {};
             } },
             './cron/local-scheduler': { startLocalScheduler() {} }, './config': { getInternalTriggerToken: () => token },
         };
@@ -305,6 +305,39 @@ test('internal endpoints fail closed outside explicit development mode', async (
     assert.equal(await status(staging, 'configured-secret'), 200);
     const failedStandup = boot('staging', 'configured-secret', false, true);
     assert.equal(await status(failedStandup, 'configured-secret'), 500);
+    for (const route of ['/api/internal/nightly-check', '/api/internal/sprint-summary']) {
+        for (const sprintId of [
+            'Sprint-14', '14x', '', ' ', ' 14', '14 ', '0', '-1', '+14', '1.5', '1e2',
+            '9007199254740992', ['14', '15'], ['14'], { id: '14' },
+        ]) {
+            const endpoint = boot('staging', 'configured-secret');
+            let code, body;
+            await endpoint.routes.get(route)({
+                get: () => 'configured-secret', query: { force: route.endsWith('nightly-check') ? 'report' : 'true', sprintId },
+            }, {
+                status(value) { code = value; return this; },
+                json(value) { body = value; },
+            });
+            assert.equal(code, 400, `${route}: ${JSON.stringify(sprintId)}`);
+            assert.match(body.error, /sprintId.*positive safe integer/);
+            assert.deepEqual(endpoint.calls, [], 'Reject before warn, reporting or delivery claims');
+        }
+        for (const [sprintId, expected] of [[undefined, undefined], ['14', 14], ['00014', 14], ['9007199254740991', Number.MAX_SAFE_INTEGER]]) {
+            const seen = [];
+            const endpoint = boot('staging', 'configured-secret', false, false, {
+                report: async options => { seen.push(options.sprintId); return {}; },
+                summary: async options => { seen.push(options.sprintId); return {}; },
+            });
+            let code;
+            await endpoint.routes.get(route)({
+                get: () => 'configured-secret', query: { force: 'true', ...(sprintId === undefined ? {} : { sprintId }) },
+            }, {
+                status(value) { code = value; return this; }, json() {},
+            });
+            assert.equal(code, 200);
+            assert.deepEqual(seen, route.endsWith('nightly-check') ? [expected, expected] : [expected]);
+        }
+    }
     for (const failWarn of [false, true]) {
         const nightly = boot('staging', 'configured-secret', failWarn);
         let responseCode, body;

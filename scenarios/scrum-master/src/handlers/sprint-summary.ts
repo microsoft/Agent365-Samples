@@ -256,7 +256,7 @@ export async function runSprintSummary(opts?: {
     const jira = getJiraClient();
     const tz = getScheduleConfig().timezone;
 
-    const sprint = opts?.sprintId ? await jira.getSprint(opts.sprintId) : await jira.getActiveSprint();
+    const sprint = opts?.sprintId !== undefined ? await jira.getSprint(opts.sprintId) : await jira.getActiveSprint();
     if (!sprint) return { uploaded: false, note: 'No active sprint.' };
     if (!sprint.endDate) return { uploaded: false, note: `Sprint ${sprint.name} has no endDate.` };
 
