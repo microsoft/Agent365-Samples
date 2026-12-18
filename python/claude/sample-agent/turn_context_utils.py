@@ -15,15 +15,15 @@ from dataclasses import dataclass
 from typing import Optional
 
 from microsoft_agents.hosting.core import TurnContext
-from microsoft_agents_a365.observability.core import (
+from microsoft.opentelemetry.a365.core import (
     AgentDetails,
+    BaggageBuilder,
+    CallerDetails,
     InvokeAgentScopeDetails,
     Request,
+    UserDetails,
 )
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
-from microsoft_agents_a365.observability.core.models.caller_details import CallerDetails
-from microsoft_agents_a365.observability.core.models.user_details import UserDetails
-from microsoft_agents_a365.observability.hosting.scope_helpers.populate_baggage import populate
+from microsoft.opentelemetry.a365.hosting.scope_helpers.populate_baggage import populate
 
 
 @dataclass
@@ -70,9 +70,9 @@ def extract_turn_context_details(context: TurnContext) -> TurnContextDetails:
     if not agent_id:
         agent_id = os.getenv("AGENT_ID", "claude-agent")
     agent_name = getattr(recipient, "name", None) if recipient else None
-    agent_upn = getattr(recipient, "name", None) if recipient else None
-    agent_blueprint_id = getattr(recipient, "agentic_app_id", None) if recipient else None
-    agent_auid = getattr(recipient, "agentic_user_id", None) if recipient else None
+    agent_upn = activity.get_agentic_user()
+    agent_blueprint_id = os.getenv("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID")
+    agent_auid = getattr(recipient, "aad_object_id", None)
 
     # Extract conversation details
     conversation_id = activity.conversation.id if activity.conversation else None
@@ -116,6 +116,7 @@ def create_agent_details(details: TurnContextDetails, description: str = "AI age
         agent_description=description,
         tenant_id=details.tenant_id,
         agentic_user_id=details.agent_auid,
+        agentic_user_email=details.agent_upn,
         agent_blueprint_id=details.agent_blueprint_id,
     )
 

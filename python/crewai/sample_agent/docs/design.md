@@ -97,6 +97,10 @@ class CrewAIAgent(AgentInterface):
 
 ## Configuration
 
+Both CrewAI agents use `OPENAI_MODEL_NAME` from the environment rather than a
+hardcoded `llm` entry in their YAML configuration. Use `azure/<deployment-name>`
+for Azure OpenAI or the model name for OpenAI.
+
 ### .env file
 ```bash
 # LLM Configuration (used by CrewAI)
@@ -111,6 +115,8 @@ OPENAI_MODEL_NAME=azure/gpt-4.1
 BEARER_TOKEN=...
 USE_AGENTIC_AUTH=false
 AUTH_HANDLER_NAME=AGENTIC
+CLIENT_ID=...
+TENANT_ID=...
 AGENTIC_AUTH_SCOPE=https://api.powerplatform.com/.default
 AGENT_ID=...
 AGENTIC_APP_ID=crewai-agent
@@ -153,11 +159,10 @@ dependencies = [
     "microsoft-agents-authentication-msal>=0.9.0",
     "microsoft-agents-activity>=0.9.0",
     "aiohttp",
-    "microsoft_agents_a365_tooling>=0.1.0",
-    "microsoft_agents_a365_observability_core>=0.1.0",
-    "microsoft_agents_a365_observability_hosting>=0.1.0",
-    "microsoft_agents_a365_notifications>=0.1.0",
-    "microsoft_agents_a365_runtime>=0.1.0",
+    "microsoft-agents-a365-tooling==3.0.0",
+    "microsoft-opentelemetry[hosting]==1.6.0",
+    "microsoft-agents-a365-notifications==3.0.0",
+    "microsoft-agents-a365-runtime==3.0.0",
 ]
 ```
 

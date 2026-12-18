@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, create_model
 
-from microsoft_agents_a365.observability.core import ExecuteToolScope, ToolCallDetails, Request
+from microsoft.opentelemetry.a365.core import ExecuteToolScope, ServiceEndpoint, ToolCallDetails
 from mcp_tool_registration_service import MCPToolDefinition
 
 if TYPE_CHECKING:
@@ -49,8 +49,7 @@ class MCPToolExecutor:
         tool_name: str,
         arguments: dict,
         agent_details: Any,
-        user_details: Any,
-        conversation_id: str | None = None,
+        request: Any,
     ) -> str:
         """
         Call an MCP tool by name with ExecuteToolScope observability.
@@ -59,8 +58,7 @@ class MCPToolExecutor:
             tool_name: Name of the tool to call
             arguments: Tool arguments as a dictionary
             agent_details: AgentDetails for observability
-            user_details: UserDetails for observability
-            conversation_id: Optional conversation ID for telemetry correlation
+            request: Request for observability
             
         Returns:
             The tool result as a string
@@ -76,7 +74,8 @@ class MCPToolExecutor:
         
         # Determine endpoint URL
         endpoint_url = tool.server_url if tool else ""
-        endpoint = urlparse(endpoint_url) if endpoint_url else None
+        hostname = urlparse(endpoint_url).hostname if endpoint_url else None
+        endpoint = ServiceEndpoint(hostname=hostname) if hostname else None
         
         # Create ToolCallDetails for observability
         tool_call_details = ToolCallDetails(
@@ -88,19 +87,11 @@ class MCPToolExecutor:
             endpoint=endpoint,
         )
         
-        # Create a Request for the tool scope
-        tool_request = Request(
-            content=args_str,
-            session_id=conversation_id,
-            conversation_id=conversation_id,
-        )
-        
         # Execute with ExecuteToolScope for observability
         with ExecuteToolScope.start(
-            request=tool_request,
             details=tool_call_details,
             agent_details=agent_details,
-            user_details=user_details,
+            request=request,
         ) as tool_scope:
             try:
                 logger.info(f"🔧 Calling MCP tool: {tool_name}")
@@ -122,8 +113,7 @@ def create_observable_mcp_tools(
     mcp_tools: list[MCPToolDefinition],
     tool_executor: MCPToolExecutor,
     get_agent_details: callable,
-    get_user_details: callable,
-    get_conversation_id: callable = None,
+    get_request: callable,
 ) -> list[BaseTool]:
     """
     Create CrewAI-compatible tool wrappers for MCP tools with ExecuteToolScope observability.
@@ -136,8 +126,7 @@ def create_observable_mcp_tools(
         mcp_tools: List of MCP tool definitions from the registration service
         tool_executor: MCPToolExecutor instance for executing tools with observability
         get_agent_details: Callable that returns current agent details for observability
-        get_user_details: Callable that returns current user details for observability
-        get_conversation_id: Optional callable that returns current conversation ID for telemetry
+        get_request: Callable that returns current tenant details for observability
     
     Returns:
         List of CrewAI BaseTool instances that wrap MCP tools with observability
@@ -153,7 +142,7 @@ def create_observable_mcp_tools(
         
         # Create a closure to capture the tool definition and executor reference
         tool_class = _create_tool_class(
-            mcp_tool, InputModel, tool_executor, get_agent_details, get_user_details, get_conversation_id
+            mcp_tool, InputModel, tool_executor, get_agent_details, get_request
         )
         
         observable_tools.append(tool_class)
@@ -217,8 +206,7 @@ def _create_tool_class(
     input_model: Type[BaseModel],
     tool_executor: MCPToolExecutor,
     get_agent_details: callable,
-    get_user_details: callable,
-    get_conversation_id: callable = None,
+    get_request: callable,
 ) -> BaseTool:
     """
     Create a CrewAI BaseTool class for an MCP tool with observability.
@@ -228,8 +216,7 @@ def _create_tool_class(
         input_model: Pydantic model for input validation
         tool_executor: MCPToolExecutor for executing the tool
         get_agent_details: Callable to get current agent details
-        get_user_details: Callable to get current user details
-        get_conversation_id: Optional callable to get current conversation ID
+        get_request: Callable to get the current request
         
     Returns:
         Instance of the created tool class
@@ -254,8 +241,7 @@ def _create_tool_class(
                         tool_name=tool_def.name,
                         arguments=kwargs,
                         agent_details=get_agent_details(),
-                        user_details=get_user_details(),
-                        conversation_id=get_conversation_id() if get_conversation_id else None,
+                        request=get_request(),
                     ),
                     loop
                 )
@@ -268,8 +254,7 @@ def _create_tool_class(
                         tool_name=tool_def.name,
                         arguments=kwargs,
                         agent_details=get_agent_details(),
-                        user_details=get_user_details(),
-                        conversation_id=get_conversation_id() if get_conversation_id else None,
+                        request=get_request(),
                     )
                 )
                 return result

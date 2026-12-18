@@ -1,4 +1,17 @@
+<!--
+---
+name: "Claude Sample Agent - Node.js"
+page_type: sample
+languages:
+- typescript
+products:
+- agent-365
+description: "Build a Claude agent in TypeScript with Agent 365 observability, notifications, and MCP tools."
+---
+-->
+
 # Claude Sample Agent - Node.js
+
 
 This sample demonstrates how to build an agent using Claude in Node.js with the Microsoft Agent 365 SDK. It covers:
 
@@ -7,15 +20,21 @@ This sample demonstrates how to build an agent using Claude in Node.js with the 
 - **Tools**: Model Context Protocol tools for building advanced agent solutions
 - **Hosting Patterns**: Hosting with Microsoft 365 Agents SDK
 
-This sample uses the [Microsoft Agent 365 SDK for Node.js](https://github.com/microsoft/Agent365-nodejs).
+This sample uses the following Microsoft Agents and Agent 365 packages:
 
-For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/).
+- [@microsoft/agents-a365-notifications - npm](https://www.npmjs.com/package/@microsoft/agents-a365-notifications)
+- [@microsoft/agents-a365-tooling-extensions-claude - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling-extensions-claude)
+- [@microsoft/agents-activity - npm](https://www.npmjs.com/package/@microsoft/agents-activity)
+- [@microsoft/agents-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-hosting)
+- [@microsoft/opentelemetry - npm](https://www.npmjs.com/package/@microsoft/opentelemetry)
+
+For comprehensive documentation and guidance on building agents with the Microsoft Agent 365 SDK, including how to add tooling, observability, and notifications, visit the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/).
 
 ## Prerequisites
 >
 > To run the template in your local dev machine, you will need:
 >
-> - [Node.js](https://nodejs.org/), supported versions: 18.x or higher
+> - Node.js 22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+
 > - [Microsoft 365 Agents Toolkit Visual Studio Code Extension](https://aka.ms/teams-toolkit) latest version
 > - Prepare your own Anthropic API credentials
 > - Azure CLI signed in with `az login`
@@ -23,6 +42,32 @@ For comprehensive documentation and guidance on building agents with the Microso
 > - Microsoft Agent 365 SDK
 > - Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`)
 > - A365 CLI: Required for agent deployment and management.
+
+## Configuration
+
+### Observability export
+
+`src/index.ts` imports the observability bootstrap first. With
+`useS2SEndpoint: true` and the app-only `tokenResolver`, OBS posts to
+`/observabilityService/tenants/{tenant}/otlp/agents/{agent}/traces?api-version=1`.
+Export is opt-in (`ENABLE_A365_OBSERVABILITY_EXPORTER=true`) and network-only.
+Leave the retired `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` switch unset; the sample rejects per-request token export.
+The resolver uses `AGENT365_OBS_TENANT_ID`, `AGENT365_OBS_AGENT_ID`,
+`AGENT365_OBS_BLUEPRINT_CLIENT_ID`, and `AGENT365_OBS_BLUEPRINT_CLIENT_SECRET`;
+`AGENT365_OBS_AGENT_ID` must be the actual agent instance client ID. Business MCP,
+Graph, and OBO calls remain separate from OBS authentication.
+
+**Single-instance limitation:** this resolver exports for one statically configured
+agent instance and tenant (`AGENT365_OBS_*`). It needs its own copy of the
+blueprint secret and has no managed-identity option. Multi-instance or multi-tenant
+deployments should reuse the hosting connection per agent/tenant instead of sharing
+this static provider.
+
+Sovereign clouds are not supported by this sample provider because the authority is
+hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
+`Agent365.Observability.OtelWrite` application-role step printed by
+`a365 setup all --aiteammate`; AI Teammate S2S without it has not been validated.
+
 
 ## Working with User Identity
 
@@ -168,8 +213,17 @@ try {
 This sample uses the [`@microsoft/opentelemetry`](https://www.npmjs.com/package/@microsoft/opentelemetry) distro, initialised in `src/otel.ts`:
 
 ```typescript
-import { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
-useMicrosoftOpenTelemetry();
+import { useMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
+useMicrosoftOpenTelemetry({
+  a365: {
+    enabled: true,
+    useS2SEndpoint: true,
+    enableObservabilityExporter: isObservabilityExportEnabled(),
+    durableDelivery: { enabled: false },
+    tokenResolver: createObservabilityTokenResolver(),
+  },
+});
 ```
 
 This file is imported first in `src/index.ts` so instrumentation patches are applied before any HTTP modules load.
@@ -196,7 +250,7 @@ OTEL_SERVICE_NAME=Claude Sample Agent
 
 ## Running the Agent
 
-To set up and test this agent, refer to the [Configure Agent Testing](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/testing?tabs=nodejs) guide for complete instructions.
+To set up and test this agent, refer to the [Configure Agent Testing](https://learn.microsoft.com/microsoft-agent-365/developer/testing?tabs=nodejs) guide for complete instructions.
 
 ## Troubleshooting
 
@@ -266,8 +320,9 @@ AADSTS7000216: 'client_assertion', 'client_secret' or 'request' is required
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-nodejs/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/)
-- **Security**: For security issues, please see [SECURITY.md](SECURITY.md)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing
 
@@ -286,10 +341,10 @@ This project has adopted the [Microsoft Open Source Code of Conduct](https://ope
 
 ## Trademarks
 
-*Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services referenced in the documentation may be either trademarks or registered trademarks of Microsoft in the United States and/or other countries. The licenses for this project do not grant you rights to use any Microsoft names, logos, or trademarks. Microsoft's general trademark guidelines can be found at http://go.microsoft.com/fwlink/?LinkID=254653.*
+Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services referenced in the documentation may be either trademarks or registered trademarks of Microsoft in the United States and/or other countries. The licenses for this project do not grant you rights to use any Microsoft names, logos, or trademarks. Microsoft's general trademark guidelines can be found at [Microsoft Trademark and Brand Guidelines](http://go.microsoft.com/fwlink/?LinkID=254653).
 
 ## License
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 
-Licensed under the MIT License - see the [LICENSE](LICENSE.md) file for details.
+Licensed under the MIT License - see the [LICENSE](../../../LICENSE.md) file for details.

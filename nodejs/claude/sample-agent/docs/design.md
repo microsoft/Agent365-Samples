@@ -49,9 +49,18 @@ This sample demonstrates an agent built using Anthropic's Claude AI as the orche
 Initialises the `@microsoft/opentelemetry` distro. Must be imported first in `index.ts` so auto-instrumentation patches are applied before any HTTP modules load:
 
 ```typescript
-import { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { useMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
 
-useMicrosoftOpenTelemetry();
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
+useMicrosoftOpenTelemetry({
+  a365: {
+    enabled: true,
+    useS2SEndpoint: true,
+    enableObservabilityExporter: isObservabilityExportEnabled(),
+    durableDelivery: { enabled: false },
+    tokenResolver: createObservabilityTokenResolver(),
+  },
+});
 ```
 
 ### src/index.ts
@@ -175,12 +184,11 @@ connections__service_connection__settings__tenantId=
 {
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.1.1",
-    "@microsoft/agents-a365-notifications": "1.0.0",
-    "@microsoft/agents-a365-tooling": "1.0.0",
-    "@microsoft/agents-a365-tooling-extensions-claude": "1.0.0",
+    "@microsoft/agents-a365-notifications": "3.0.0",
+    "@microsoft/agents-a365-tooling-extensions-claude": "3.0.0",
     "@microsoft/agents-activity": "^1.2.2",
     "@microsoft/agents-hosting": "^1.2.2",
-    "@microsoft/opentelemetry": "1.0.1",
+    "@microsoft/opentelemetry": "1.6.0",
     "express": "^5.1.0"
   }
 }

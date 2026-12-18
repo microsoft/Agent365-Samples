@@ -15,15 +15,14 @@ from dataclasses import dataclass
 from typing import Optional
 
 from microsoft_agents.hosting.core import TurnContext
-from microsoft_agents_a365.observability.core import (
+from microsoft.opentelemetry.a365.core import (
     AgentDetails,
+    BaggageBuilder,
+    CallerDetails,
     Request,
-    InvokeAgentScopeDetails,
     UserDetails,
 )
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
-from microsoft_agents_a365.observability.core.models.caller_details import CallerDetails
-from microsoft_agents_a365.observability.hosting.scope_helpers.populate_baggage import populate
+from microsoft.opentelemetry.a365.hosting.scope_helpers.populate_baggage import populate
 
 from constants import DEFAULT_AGENT_ID
 
@@ -65,13 +64,13 @@ def extract_turn_context_details(context: TurnContext) -> TurnContextDetails:
 
     # Extract agent details from recipient (ChannelAccount)
     tenant_id = recipient.tenant_id if recipient else None
-    agent_id = getattr(recipient, "id", None) if recipient else None
+    agent_id = activity.get_agentic_instance_id() or getattr(recipient, "id", None)
     if not agent_id:
         agent_id = os.getenv("AGENT_ID", DEFAULT_AGENT_ID)
     agent_name = getattr(recipient, "name", None) if recipient else None
-    agent_upn = getattr(recipient, "name", None) if recipient else None
-    agent_blueprint_id = getattr(recipient, "agentic_app_id", None) if recipient else None
-    agent_auid = getattr(recipient, "agentic_user_id", None) if recipient else None
+    agent_upn = activity.get_agentic_user()
+    agent_blueprint_id = os.getenv("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID")
+    agent_auid = getattr(recipient, "aad_object_id", None)
 
     # Extract conversation details
     conversation_id = activity.conversation.id if activity.conversation else None
@@ -124,6 +123,7 @@ def create_agent_details(details: TurnContextDetails, description: str = "AI age
         tenant_id=details.tenant_id,
         agent_blueprint_id=details.agent_blueprint_id,
         agentic_user_id=details.agent_auid,
+        agentic_user_email=details.agent_upn,
     )
 
 
@@ -137,28 +137,10 @@ def create_caller_details(details: TurnContextDetails) -> CallerDetails:
     Returns:
         CallerDetails for observability
     """
-    return CallerDetails(
-        user_details=UserDetails(
-            user_id=details.caller_aad_object_id or details.caller_id or "unknown-caller",
-            user_name=details.caller_name,
-        ),
-    )
-
-
-def create_user_details(details: TurnContextDetails) -> UserDetails:
-    """
-    Create UserDetails from extracted TurnContextDetails.
-
-    Args:
-        details: The extracted turn context details
-
-    Returns:
-        UserDetails for observability
-    """
-    return UserDetails(
+    return CallerDetails(user_details=UserDetails(
         user_id=details.caller_aad_object_id or details.caller_id,
         user_name=details.caller_name,
-    )
+    ))
 
 
 def create_request(details: TurnContextDetails, message: str) -> Request:
@@ -174,43 +156,26 @@ def create_request(details: TurnContextDetails, message: str) -> Request:
     """
     return Request(
         content=message,
-        session_id=details.conversation_id,
         conversation_id=details.conversation_id,
+        session_id=details.conversation_id,
     )
 
 
-def create_invoke_agent_details() -> InvokeAgentScopeDetails:
-    """
-    Create InvokeAgentScopeDetails for observability.
-
-    In the current SDK (0.3.0+), agent details and caller details are passed
-    directly to InvokeAgentScope.start() rather than bundled here.
-    InvokeAgentScopeDetails only carries an optional service endpoint.
-
-    Returns:
-        InvokeAgentScopeDetails for observability
-    """
-    return InvokeAgentScopeDetails()
-
-
-def build_baggage_builder(context: TurnContext, session_id: Optional[str] = None) -> BaggageBuilder:
+def build_baggage_builder(context: TurnContext, correlation_id: Optional[str] = None) -> BaggageBuilder:
     """
     Build a BaggageBuilder populated from TurnContext activity.
 
-    Uses the SDK's populate() function which extracts the following from TurnContext:
-    - tenant_id: From activity.conversation.tenant_id
-    - agent_id: From activity.recipient.id
-    - correlation_id: From activity channel data or generates new one
+    The hosting helper supplies tenant, agent, caller and conversation baggage.
 
     Args:
         context: The TurnContext from the Microsoft Agents SDK
-        session_id: Optional session id (typically conversation_id) for telemetry correlation
+        correlation_id: Optional per-turn correlation ID for spans
 
     Returns:
         Populated BaggageBuilder instance ready to use with .build() context manager
     """
     builder = BaggageBuilder()
     populate(builder, context)
-    if session_id:
-        builder.session_id(session_id)
+    if correlation_id:
+        builder.custom_attribute("sample.correlation_id", correlation_id)
     return builder
