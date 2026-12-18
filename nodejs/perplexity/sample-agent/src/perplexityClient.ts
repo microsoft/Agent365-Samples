@@ -108,7 +108,6 @@ export class PerplexityClient {
 
       return `${answer.trim()}${formattedSources}`;
     } catch (error) {
-      console.error("Perplexity request failed.");
       throw error;
     }
   }

@@ -3,7 +3,6 @@
 
 import { AgentApplicationBuilder, MemoryStorage, type TurnContext } from "@microsoft/agents-hosting";
 import { Activity, ActivityTypes } from "@microsoft/agents-activity";
-// A365 Observability — best-effort instrumentation (verify against official sample)
 import {
   BaggageBuilder,
   BaggageBuilderUtils,
@@ -185,8 +184,16 @@ export async function handleMessage(context: TurnContext): Promise<void> {
         scope.dispose();
       }
     });
-  } catch {
-    console.error("Perplexity message handling failed; the turn did not complete successfully.");
+  } catch (error) {
+    const details = error instanceof Error
+      ? { name: error.name, message: error.message }
+      : { name: "UnknownError", message: typeof error === "string" ? error : "Unknown failure" };
+    const status = typeof error === "object" && error !== null && "status" in error
+      && typeof error.status === "number" ? error.status : undefined;
+    console.error("Perplexity message handling failed.", {
+      ...details,
+      ...(status !== undefined ? { status } : {}),
+    });
     await context.sendActivity("Sorry, something went wrong while processing your request.");
   } finally {
     clearInterval(typingInterval);

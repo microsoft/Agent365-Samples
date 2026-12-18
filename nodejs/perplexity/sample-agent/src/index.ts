@@ -123,7 +123,6 @@ const listener = server
     presenceKeepAlive.stop();
   });
 
-// A365 Observability — best-effort instrumentation (verify against official sample)
 async function shutdown() {
   clearInterval(resyncTimer);
   presenceKeepAlive.stop();

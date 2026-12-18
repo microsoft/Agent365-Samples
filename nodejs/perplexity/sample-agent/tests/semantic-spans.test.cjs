@@ -86,3 +86,32 @@ test("message handler emits a parented invoke/chat/output trace with real caller
   assert.equal(byOperation.get("chat").attributes["gen_ai.provider.name"], "perplexity");
   assert.equal(turn.replies.at(-1), "Offline model answer");
 });
+
+test("message failures log useful error fields without telemetry or payloads", async (t) => {
+  t.mock.method(telemetry, "isTracingEnabled", () => false);
+  const logged = t.mock.method(console, "error", () => {});
+  const turn = context();
+  for (const status of [401, 429, 500, undefined]) {
+    logged.mock.resetCalls();
+    const error = Object.assign(new Error("Synthetic provider failure"), {
+      name: "ProviderError",
+      ...(status !== undefined ? { status } : {}),
+      request: { body: turn.activity.text, apiKey: "test-secret" },
+      response: { body: "private response content" },
+    });
+    const invoke = t.mock.method(PerplexityClient.prototype, "invokeAgent", async () => {
+      throw error;
+    });
+    await handleMessage(turn);
+    invoke.mock.restore();
+    assert.deepEqual(logged.mock.calls.map((call) => call.arguments), [[
+      "Perplexity message handling failed.",
+      {
+        name: "ProviderError",
+        message: "Synthetic provider failure",
+        ...(status !== undefined ? { status } : {}),
+      },
+    ]]);
+    assert.equal(turn.replies.at(-1), "Sorry, something went wrong while processing your request.");
+  }
+});

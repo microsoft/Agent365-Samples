@@ -1,6 +1,5 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
-// A365 Observability — best-effort instrumentation (verify against official sample)
 
 import type { Activity } from "@microsoft/agents-activity";
 import { isObservabilityExportEnabled } from "./observability-token-service";

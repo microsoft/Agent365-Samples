@@ -145,9 +145,15 @@ resolution, not only a previously installed dependency tree.
 
 Production installs retain TypeScript and its type dependencies so the existing
 `npm install --omit=dev` followed by `npm run build` deployment path still works.
-JWT validation remains enabled with `NODE_ENV=production`; anonymous tunnel access
-does not bypass application authentication. Both `/health` and `/api/health` are
-unauthenticated health endpoints.
+The template defaults to `NODE_ENV=development` for local Agents Playground testing.
+Before deploying to Azure App Service, set `NODE_ENV=production` in the App Service
+application settings. Use the same setting when exposing the sample through a
+public tunnel: it enables JWT validation and binds the server to `0.0.0.0`.
+Anonymous tunnel access does not bypass application authentication. Both `/health`
+and `/api/health` are unauthenticated health endpoints.
+
+Failed turns log the error name, message and HTTP status when available, even
+when telemetry export is disabled. Request/response objects are not dumped.
 
 ### Agent 365 telemetry
 
