@@ -24,7 +24,7 @@ This sample uses the [@microsoft/agents-copilotstudio-client](https://github.com
 
 ## Prerequisites
 
-- Node.js 18.x or higher
+- Node.js matching `engines.node` in `package.json` (22.23.4+, 24.22.1+, or 26.12.1+ on those supported release lines)
 - Microsoft Agent 365 SDK
 - Access to **Microsoft Copilot Studio** (Frontier preview program)
 - A published Copilot Studio agent with Web channel enabled
@@ -41,7 +41,8 @@ information — always available with no API calls or token acquisition:
 | `activity.from.name` | Display name as known to the channel |
 | `activity.from.aadObjectId` | Azure AD Object ID — use this to call Microsoft Graph |
 
-The sample logs these fields at the start of every message turn.
+Telemetry uses the human caller's `aadObjectId` separately from the runtime agent
+application ID and agent user ID. The sample does not print caller identity details.
 
 ## Copilot Studio Setup
 
@@ -107,7 +108,7 @@ const tokenResult = await authorization.exchangeToken(turnContext, authHandlerNa
 
 ## Configuration
 
-Copy `.env.example` to `.env` and configure:
+Copy `.env.template` to `.env` and configure:
 
 ```env
 # Option 1: Direct Connect URL (recommended)
@@ -139,7 +140,7 @@ connections__service_connection__settings__tenantId=<<TENANT_ID>>
 
 2. **Configure environment**
    ```bash
-   cp .env.example .env
+   cp .env.template .env
    # Edit .env with your Copilot Studio and Agent 365 settings
    ```
 
@@ -155,6 +156,46 @@ connections__service_connection__settings__tenantId=<<TENANT_ID>>
    ```
 
 The agent will start listening on `http://localhost:3978/api/messages`.
+For a public tunnel, set `NODE_ENV=production` to retain signed-request validation.
+Readiness is available at `/api/health`.
+
+### Agent 365 telemetry
+
+The sample uses `@microsoft/opentelemetry` 1.6.0 and Agent 365 notifications
+3.0.0. These stable packages require newer Node.js than the repository's legacy
+Node 18/20 CI matrix. Run sample validation on a version satisfying `engines.node`.
+The repository does not track npm lockfiles; `npm install` resolves the manifest.
+
+Set `ENABLE_A365_OBSERVABILITY_EXPORTER=true` to export. For diagnostics, enable
+both `OTEL_LOG_LEVEL=INFO` and `A365_OBSERVABILITY_LOG_LEVEL=info|warn|error`.
+Export remains off by default in the environment template.
+
+Telemetry uses an app-only token acquired through the existing hosting connection,
+with S2S transport. Copilot Studio workload calls retain agentic-user authentication.
+Runtime agent and tenant identities come from the incoming activity; no blueprint
+or placeholder identity is substituted for a missing runtime agent identity.
+Turns without a valid identity log a warning and continue without A365 scopes.
+Legacy delegated token refresh/cache calls have been removed.
+
+`invoke_agent`, `chat`, and `output_messages` scopes capture prompts and replies.
+Use non-sensitive test prompts and follow your tenant's telemetry retention policy.
+Durable replay is disabled during the migration from delegated telemetry.
+Tools executed inside the remote Copilot Studio agent are not local MCP calls:
+confirm read-only execution using the remote agent's run/tool evidence. This bridge
+does not fabricate `execute_tool` spans for calls it cannot observe.
+
+### Focused validation
+
+```bash
+npm install
+npm test
+npm ls --all
+```
+
+Tests cover app-only token shape, identity binding, cache/concurrent acquisition,
+failure recovery, and scope cleanup. No tenant permissions or identities are
+created by these tests. Successful export does not by itself prove visibility in
+Teams, Defender, Purview, or MAC Activity.
 
 ## Sending Multiple Messages in Teams
 

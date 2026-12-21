@@ -7,16 +7,11 @@ import { Authorization, TurnContext } from '@microsoft/agents-hosting';
 
 // Observability Imports
 import {
-  ObservabilityManager,
   InferenceScope,
-  Builder,
   InferenceOperationType,
-  AgentDetails,
   InferenceDetails,
-  Request,
-  Agent365ExporterOptions,
-} from '@microsoft/agents-a365-observability';
-import { AgenticTokenCacheInstance } from '@microsoft/agents-a365-observability-hosting';
+} from '@microsoft/opentelemetry';
+import type { TurnTelemetry } from './observability/turn';
 
 /**
  * Client interface for interacting with Copilot Studio agents.
@@ -38,27 +33,6 @@ export interface Client {
 }
 
 /**
- * Configure Agent 365 Observability for telemetry export.
- */
-export const a365Observability = ObservabilityManager.configure((builder: Builder) => {
-  const exporterOptions = new Agent365ExporterOptions();
-  exporterOptions.maxQueueSize = 10;
-
-  builder
-    .withService('Copilot Studio Sample Agent', '1.0.0')
-    .withExporterOptions(exporterOptions);
-
-  // Configure the token resolver for observability.
-  // If a custom resolver is needed in the future, it can be wired in here.
-  builder.withTokenResolver((agentId: string, tenantId: string) =>
-    AgenticTokenCacheInstance.getObservabilityToken(agentId, tenantId)
-  );
-});
-
-// Start observability collection
-a365Observability.start();
-
-/**
  * Microsoft Copilot Studio (MCS) client wrapper for {@link CopilotStudioClient} that adds observability spans.
  *
  * The "Mcs" prefix stands for "Microsoft Copilot Studio" and indicates that this client is specific
@@ -68,7 +42,7 @@ class McsClient implements Client {
   private client: CopilotStudioClient;
   private conversationId: string = '';
 
-  constructor(client: CopilotStudioClient) {
+  constructor(client: CopilotStudioClient, private readonly telemetry?: TurnTelemetry) {
     this.client = client;
   }
 
@@ -109,7 +83,8 @@ class McsClient implements Client {
         }
       }
 
-      return responses.join('\n') || 'No response from Copilot Studio agent.';
+      if (!responses.length) throw new Error('Copilot Studio returned no text response.');
+      return responses.join('\n');
     } catch (error) {
       console.error('Error sending message to Copilot Studio:', error);
       throw error;
@@ -124,35 +99,29 @@ class McsClient implements Client {
    * @returns The agent's response text.
    */
   async invokeInferenceScope(prompt: string): Promise<string> {
-    const request: Request = {
-      conversationId: this.conversationId || `conv-${Date.now()}`,
-    };
+    if (!this.telemetry) return this.invokeAgent(prompt);
 
     const inferenceDetails: InferenceDetails = {
       operationName: InferenceOperationType.CHAT,
       model: 'copilot-studio-agent',
-    };
-
-    const agentDetails: AgentDetails = {
-      agentId: 'copilot-studio-sample-agent',
-      agentName: 'Copilot Studio Sample Agent',
-      tenantId: process.env.tenantId || 'unknown-tenant',
+      providerName: 'microsoft-copilot-studio',
     };
 
     let response = '';
-    const scope = InferenceScope.start(request, inferenceDetails, agentDetails);
+    // A365 Observability — best-effort instrumentation (verify against official sample)
+    const scope = InferenceScope.start(
+      this.telemetry.request, inferenceDetails, this.telemetry.agent, this.telemetry.user,
+    );
 
     try {
       await scope.withActiveSpanAsync(async () => {
-        response = await this.invokeAgent(prompt);
-
-        // Record the inference telemetry
         scope.recordInputMessages([prompt]);
+        response = await this.invokeAgent(prompt);
         scope.recordOutputMessages([response]);
         scope.recordFinishReasons(['stop']);
       });
     } catch (error) {
-      scope.recordError(error as Error);
+      scope.recordError(error instanceof Error ? error : new Error('Copilot Studio inference failed.'));
       throw error;
     } finally {
       scope.dispose();
@@ -180,7 +149,8 @@ class McsClient implements Client {
 export async function getClient(
   authorization: Authorization,
   authHandlerName: string,
-  turnContext: TurnContext
+  turnContext: TurnContext,
+  telemetry?: TurnTelemetry,
 ): Promise<Client> {
   // Load Copilot Studio connection settings from environment
   const settings = loadCopilotStudioConnectionSettingsFromEnv();
@@ -196,5 +166,5 @@ export async function getClient(
 
   // Create the Copilot Studio client with the token
   const copilotClient = new CopilotStudioClient(settings, tokenResult.token);
-  return new McsClient(copilotClient);
+  return new McsClient(copilotClient, telemetry);
 }
