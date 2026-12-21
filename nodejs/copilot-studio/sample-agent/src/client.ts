@@ -9,9 +9,12 @@ import { Authorization, TurnContext } from '@microsoft/agents-hosting';
 import {
   InferenceScope,
   InferenceOperationType,
+  AgentDetails,
   InferenceDetails,
+  BaggageBuilder,
+  A365Request,
+  UserDetails,
 } from '@microsoft/opentelemetry';
-import type { TurnTelemetry } from './observability/turn';
 
 /**
  * Client interface for interacting with Copilot Studio agents.
@@ -42,7 +45,7 @@ class McsClient implements Client {
   private client: CopilotStudioClient;
   private conversationId: string = '';
 
-  constructor(client: CopilotStudioClient, private readonly telemetry?: TurnTelemetry) {
+  constructor(client: CopilotStudioClient, private readonly turnContext: TurnContext) {
     this.client = client;
   }
 
@@ -99,32 +102,74 @@ class McsClient implements Client {
    * @returns The agent's response text.
    */
   async invokeInferenceScope(prompt: string): Promise<string> {
-    if (!this.telemetry) return this.invokeAgent(prompt);
-
+    const activity = this.turnContext.activity;
     const inferenceDetails: InferenceDetails = {
       operationName: InferenceOperationType.CHAT,
       model: 'copilot-studio-agent',
       providerName: 'microsoft-copilot-studio',
     };
 
-    let response = '';
-    // A365 Observability — best-effort instrumentation (verify against official sample)
-    const scope = InferenceScope.start(
-      this.telemetry.request, inferenceDetails, this.telemetry.agent, this.telemetry.user,
-    );
+    const agentDetails: AgentDetails = {
+      agentId: activity.recipient?.agenticAppId
+        || process.env.AGENT365_OBS_AGENT_ID || '',
+      tenantId: activity.recipient?.tenantId
+        || activity.getAgenticTenantId()
+        || activity.conversation?.tenantId
+        || process.env.AGENT365_OBS_TENANT_ID || '',
+      agentName: 'Copilot Studio Sample Agent',
+      agentBlueprintId: activity.recipient?.agenticAppBlueprintId,
+      agentAUID: activity.recipient?.aadObjectId,
+    };
+    const request: A365Request = {
+      content: prompt,
+      conversationId: activity.conversation?.id || this.conversationId,
+      sessionId: activity.conversation?.id || this.conversationId,
+      channel: { name: activity.channelId },
+    };
+    const userDetails: UserDetails = {
+      userId: activity.from?.aadObjectId || activity.from?.id,
+      userName: activity.from?.name,
+      tenantId: activity.from?.tenantId || agentDetails.tenantId,
+    };
 
+    const baggageScope = new BaggageBuilder()
+      .agentId(agentDetails.agentId)
+      .agentName(agentDetails.agentName)
+      .agentAuid(agentDetails.agentAUID)
+      .agentBlueprintId(agentDetails.agentBlueprintId)
+      .tenantId(agentDetails.tenantId)
+      .userId(userDetails.userId)
+      .userName(userDetails.userName)
+      .conversationId(activity.conversation?.id)
+      .conversationItemLink(activity.serviceUrl)
+      .channelName(activity.channelId)
+      .build();
+
+    let response = '';
     try {
-      await scope.withActiveSpanAsync(async () => {
-        scope.recordInputMessages([prompt]);
-        response = await this.invokeAgent(prompt);
-        scope.recordOutputMessages([response]);
-        scope.recordFinishReasons(['stop']);
+      await baggageScope.run(async () => {
+        const scope = InferenceScope.start(
+          request,
+          inferenceDetails,
+          agentDetails,
+          userDetails,
+        );
+        try {
+          await scope.withActiveSpanAsync(async () => {
+            response = await this.invokeAgent(prompt);
+            scope.recordInputMessages([prompt]);
+            scope.recordOutputMessages([response]);
+            scope.recordFinishReasons(['stop']);
+          });
+        } catch (error) {
+          scope.recordError(error instanceof Error ? error : new Error(String(error)));
+          throw error;
+        } finally {
+          scope.dispose();
+        }
       });
-    } catch (error) {
-      scope.recordError(error instanceof Error ? error : new Error('Copilot Studio inference failed.'));
-      throw error;
     } finally {
-      scope.dispose();
+      baggageScope.dispose();
     }
 
     return response;
@@ -149,8 +194,7 @@ class McsClient implements Client {
 export async function getClient(
   authorization: Authorization,
   authHandlerName: string,
-  turnContext: TurnContext,
-  telemetry?: TurnTelemetry,
+  turnContext: TurnContext
 ): Promise<Client> {
   // Load Copilot Studio connection settings from environment
   const settings = loadCopilotStudioConnectionSettingsFromEnv();
@@ -166,5 +210,6 @@ export async function getClient(
 
   // Create the Copilot Studio client with the token
   const copilotClient = new CopilotStudioClient(settings, tokenResult.token);
-  return new McsClient(copilotClient, telemetry);
+
+  return new McsClient(copilotClient, turnContext);
 }

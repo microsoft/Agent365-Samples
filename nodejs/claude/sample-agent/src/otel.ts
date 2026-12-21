@@ -6,14 +6,16 @@
 // which means this module executes before any executable statements in index.ts — including configDotenv().
 // Loading .env here ensures OTEL_* variables are populated when useMicrosoftOpenTelemetry() initialises.
 import { configDotenv } from 'dotenv';
-import { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { useMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
 
 configDotenv();
-useMicrosoftOpenTelemetry();
-
-const shutdown = async () => {
-  try { await shutdownMicrosoftOpenTelemetry(); } catch (err) { console.error(err); }
-};
-
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+useMicrosoftOpenTelemetry({
+  a365: {
+    enabled: true,
+    useS2SEndpoint: true,
+    enableObservabilityExporter: isObservabilityExportEnabled(),
+    durableDelivery: { enabled: false },
+    tokenResolver: createObservabilityTokenResolver(),
+  },
+});

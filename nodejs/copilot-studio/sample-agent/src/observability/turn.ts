@@ -4,7 +4,7 @@
 // A365 Observability — best-effort instrumentation (verify against official sample)
 import type { TurnContext } from '@microsoft/agents-hosting';
 import {
-  AgentDetails, A365Request, UserDetails, BaggageBuilder, BaggageBuilderUtils,
+  AgentDetails, A365Request, UserDetails, BaggageBuilder,
   InvokeAgentScope, OutputScope,
 } from '@microsoft/opentelemetry';
 
@@ -16,8 +16,9 @@ export interface TurnTelemetry {
 
 export function getTurnTelemetry(context: TurnContext, content: string): TurnTelemetry | undefined {
   const { recipient, conversation, from } = context.activity;
-  const agentId = recipient?.agenticAppId;
-  const tenantId = recipient?.tenantId || conversation?.tenantId;
+  const agentId = recipient?.agenticAppId || process.env.AGENT365_OBS_AGENT_ID;
+  const tenantId = recipient?.tenantId || context.activity.getAgenticTenantId?.()
+    || conversation?.tenantId || process.env.AGENT365_OBS_TENANT_ID;
   const blueprintId = recipient?.agenticAppBlueprintId
     || process.env.connections__service_connection__settings__clientId;
   const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,10 +38,14 @@ export function getTurnTelemetry(context: TurnContext, content: string): TurnTel
       agentId,
       tenantId,
       agentBlueprintId: blueprintId,
-      agentName: process.env.agent365Observability__agentName || 'Copilot Studio Sample Agent',
-      agentAUID: recipient?.agenticUserId,
+      agentName: recipient?.name || 'Copilot Studio Sample Agent',
+      agentAUID: recipient?.aadObjectId || recipient?.agenticUserId,
     },
-    user: { userId: from?.aadObjectId, userName: from?.name },
+    user: {
+      userId: from?.aadObjectId || from?.id,
+      userName: from?.name,
+      tenantId: from?.tenantId || tenantId,
+    },
   };
 }
 
@@ -54,18 +59,19 @@ export async function traceAgentTurn(
     await action(undefined);
     return;
   }
-  // The distro requires non-optional identity getters; hosting allows undefined.
-  const baggage = BaggageBuilderUtils.fromTurnContext(new BaggageBuilder(), {
-    activity: {
-      ...context.activity,
-      isAgenticRequest: () => true,
-      getAgenticInstanceId: () => telemetry.agent.agentId,
-      getAgenticTenantId: () => telemetry.agent.tenantId,
-      getAgenticUser: () => telemetry.agent.agentAUID || '',
-    },
-    turnState: context.turnState,
-  })
-    .sessionDescription('Copilot Studio integration session').build();
+  const baggage = new BaggageBuilder()
+    .sessionDescription('Copilot Studio integration session')
+    .agentId(telemetry.agent.agentId)
+    .agentName(telemetry.agent.agentName)
+    .agentAuid(telemetry.agent.agentAUID)
+    .agentBlueprintId(telemetry.agent.agentBlueprintId)
+    .userId(telemetry.user.userId)
+    .userName(telemetry.user.userName)
+    .conversationId(context.activity.conversation?.id)
+    .conversationItemLink(context.activity.serviceUrl)
+    .channelName(context.activity.channelId)
+    .tenantId(telemetry.agent.tenantId)
+    .build();
   try {
     await baggage.run(async () => {
       const scope = InvokeAgentScope.start(telemetry.request, {}, telemetry.agent, { userDetails: telemetry.user });

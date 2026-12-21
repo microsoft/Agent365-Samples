@@ -4,9 +4,6 @@
   "description": "Sample agent integrating Microsoft Copilot Studio with Microsoft 365 Agents SDK and Microsoft Agent 365 SDK",
   "main": "src/index.ts",
   "type": "commonjs",
-  "engines": {
-    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
-  },
   "scripts": {
     "start": "node dist/index.js",
     "dev": "nodemon --watch src --exec ts-node src/index.ts",
@@ -24,9 +21,9 @@
   "license": "MIT",
   "dependencies": {
     "@microsoft/agents-a365-notifications": "3.0.0",
-    "@microsoft/agents-activity": "^1.10.2",
-    "@microsoft/agents-copilotstudio-client": "^1.10.2",
-    "@microsoft/agents-hosting": "^1.10.2",
+    "@microsoft/agents-activity": "^1.2.2",
+    "@microsoft/agents-copilotstudio-client": "^1.2.2",
+    "@microsoft/agents-hosting": "^1.2.2",
     "@microsoft/opentelemetry": "1.6.0",
     "@opentelemetry/resources": "^2.10.0",
     "dotenv": "^17.2.3",
@@ -40,5 +37,8 @@
     "rimraf": "^5.0.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.2"
+  },
+  "engines": {
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
   }
 }

@@ -4,7 +4,7 @@ This directory contains end-to-end integration tests for Agent365 samples.
 
 ## Test Project
 
-- **Framework**: .NET 8.0
+- **Framework**: .NET 10.0
 - **Test Framework**: xUnit 2.9.0
 - **Assertions**: FluentAssertions 6.12.0
 

@@ -82,8 +82,8 @@ export class MyAgent extends AgentApplication<TurnState> {
     startTypingLoop();
 
     try {
-      await traceAgentTurn(turnContext, userMessage, async (telemetry) => {
-        const client: Client = await getClient(this.authorization, MyAgent.authHandlerName, turnContext, telemetry);
+      await traceAgentTurn(turnContext, userMessage, async () => {
+        const client: Client = await getClient(this.authorization, MyAgent.authHandlerName, turnContext);
         const response = await client.invokeInferenceScope(userMessage);
         await turnContext.sendActivity(response);
         return response;
@@ -138,8 +138,8 @@ export class MyAgent extends AgentApplication<TurnState> {
         `Conversation ID: '${emailNotification.conversationId}'. ` +
         `Please process this email and provide a helpful response.`;
 
-      await traceAgentTurn(context, emailPrompt, async (telemetry) => {
-        const client: Client = await getClient(this.authorization, MyAgent.authHandlerName, context, telemetry);
+      await traceAgentTurn(context, emailPrompt, async () => {
+        const client: Client = await getClient(this.authorization, MyAgent.authHandlerName, context);
         const response = await client.invokeInferenceScope(emailPrompt);
         await context.sendActivity(createEmailResponseActivity(response));
         return response;

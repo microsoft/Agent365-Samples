@@ -23,7 +23,7 @@ sample-agent/
 ├── host_agent_server.py      # Generic hosting server
 ├── start_with_generic_host.py # Entry point
 ├── local_authentication_options.py # Auth configuration
-├── token_cache.py            # Token caching utilities
+├── observability_token_service.py # Dedicated OBS app-token acquisition/cache
 ├── pyproject.toml           # Project configuration
 ├── ToolingManifest.json     # MCP tool manifest
 ├── .env                     # Environment variables
@@ -178,50 +178,33 @@ class GenericAgentHost:
 ### 5. Observability Configuration
 
 ```python
-def _setup_observability(self):
-    """Configure Microsoft Agent 365 observability"""
-    # Step 1: Configure with service information
-    status = configure(
-        service_name=os.getenv("OBSERVABILITY_SERVICE_NAME", "sample-agent"),
-        service_namespace=os.getenv("OBSERVABILITY_SERVICE_NAMESPACE", "agent365"),
-        token_resolver=self.token_resolver,
-    )
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from observability_token_service import create_observability_token_resolver
 
-    # Step 2: Enable framework-specific instrumentation
-    OpenAIAgentsTraceInstrumentor().instrument()
-
-def token_resolver(self, agent_id: str, tenant_id: str) -> str | None:
-    """Token resolver for Agent 365 Observability exporter"""
-    cached_token = get_cached_agentic_token(tenant_id, agent_id)
-    return cached_token
+token_resolver = create_observability_token_resolver()
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_use_s2s_endpoint=True,
+    a365_token_resolver=token_resolver,
+    a365_exporter_disable_offline_storage=True,
+    enable_console=token_resolver is None,
+)
 ```
+
+When the A365 exporter is enabled, the sample-local resolver validates dedicated
+`AGENT365_OBS_TENANT_ID`, `AGENT365_OBS_AGENT_ID`, `AGENT365_OBS_BLUEPRINT_CLIENT_ID`
+and `AGENT365_OBS_BLUEPRINT_CLIENT_SECRET` settings. The agent ID must be the actual
+instance client ID, never its blueprint. Agent Framework's distro receives the resolver
+returned by `create_observability_token_resolver()`, so placeholder OBS credentials are
+validated only when `ENABLE_A365_OBSERVABILITY_EXPORTER` enables A365 HTTP export.
 
 ### 6. MCP Server Setup
 
+The OpenAI sample creates a new MCP registration service and agent clone for each turn. The same turn's agent is used for model calls and notification replies. This prevents one user's tool connections being used by another; cleanup runs even if the request fails.
+
 ```python
-async def setup_mcp_servers(self, auth: Authorization, auth_handler_name: str,
-                            context: TurnContext):
-    """Set up MCP server connections"""
-    # Priority 1: Bearer token from config (development)
-    if self.auth_options.bearer_token:
-        self.agent = await self.tool_service.add_tool_servers_to_agent(
-            agent=self.agent,
-            auth=auth,
-            auth_handler_name=auth_handler_name,
-            context=context,
-            auth_token=self.auth_options.bearer_token,
-        )
-    # Priority 2: Auth handler (production)
-    elif auth_handler_name:
-        self.agent = await self.tool_service.add_tool_servers_to_agent(
-            agent=self.agent,
-            auth=auth,
-            auth_handler_name=auth_handler_name,
-            context=context,
-        )
-    # Priority 3: No auth - bare LLM mode
-    else:
-        logger.warning("No auth configured - running without MCP tools")
+async with self.turn_agent(auth, auth_handler_name, context, display_name) as agent:
+    result = await Runner.run(starting_agent=agent, input=message, context=context)
 ```
 
 ### 7. Authentication Options
@@ -241,22 +224,26 @@ class LocalAuthenticationOptions:
         )
 ```
 
-### 8. Token Caching
+### 8. OBS-Only Token Acquisition and Caching
 
-```python
-# Global token cache
-_agentic_token_cache: dict[str, str] = {}
+Interactive samples adapt the autonomous sample's two-step FMI flow: blueprint
+client credentials with `fmi_path=actual agent instance client ID` request
+`api://AzureADTokenExchange/.default`; the instance uses T1 as a client assertion
+for `api://9b975845-388f-4429-889e-eab1ef63949c/.default`. Both grants use
+`client_credentials`. Permissionless S2S export is conditional on registration for the exact agent
+instance; creating an Entra identity or selecting
+the S2S endpoint alone does not establish eligibility. The samples do not grant OBS
+permissions; workload MCP/Graph/OBO permissions remain independent.
 
-def cache_agentic_token(tenant_id: str, agent_id: str, token: str) -> None:
-    """Cache an agentic token for later use"""
-    cache_key = f"{tenant_id}:{agent_id}"
-    _agentic_token_cache[cache_key] = token
-
-def get_cached_agentic_token(tenant_id: str, agent_id: str) -> str | None:
-    """Retrieve a cached agentic token"""
-    cache_key = f"{tenant_id}:{agent_id}"
-    return _agentic_token_cache.get(cache_key)
-```
+The sample-local resolver strictly checks the export tenant/agent and token identity,
+accepts absent/empty `roles` only with `idtyp=app` or with absent `idtyp` and `oid` equal
+to `sub`, and continues to support valid nonempty roles on legacy app tokens without `idtyp`. It rejects any `scp` claim,
+explicit non-app `idtyp`, and malformed roles, and refreshes an OBS-only cache based on real
+`expires_in`/`exp` with a 60-second margin. Failures never return stale or empty
+tokens and never fall back to user/OBO tokens or the legacy route. Business
+MCP/Graph/OBO authentication and original caller/agent baggage remain unchanged.
+The provided client-secret flow is for development; production needs an approved
+certificate/managed-identity blueprint assertion provider.
 
 ## Key Python Packages
 
@@ -264,7 +251,7 @@ def get_cached_agentic_token(tenant_id: str, agent_id: str) -> str | None:
 |---------|---------|
 | `microsoft-agents-hosting-aiohttp` | aiohttp-based hosting |
 | `microsoft-agents-hosting-core` | Core hosting abstractions |
-| `microsoft_agents_a365.observability` | Agent 365 tracing |
+| `microsoft.opentelemetry.a365.core` | Agent 365 tracing |
 | `microsoft_agents_a365.tooling` | MCP tool integration |
 | `openai` / `agents` | OpenAI SDK |
 | `anthropic` | Anthropic Claude SDK |
@@ -284,8 +271,8 @@ requires-python = ">=3.11"
 dependencies = [
     "microsoft-agents-hosting-aiohttp>=0.0.1",
     "microsoft-agents-hosting-core>=0.0.1",
-    "microsoft_agents_a365_observability_core>=0.0.1",
-    "microsoft_agents_a365_tooling_core>=0.0.1",
+    "microsoft-opentelemetry==1.6.0",
+    "microsoft-agents-a365-tooling==3.0.0",
     "openai>=1.0.0",
     "python-dotenv>=1.0.0",
 ]

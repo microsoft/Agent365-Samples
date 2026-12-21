@@ -1,10 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// It is important to load environment variables before importing other modules
-import { configDotenv } from "dotenv";
-
-configDotenv();
+import "./otel";
+import { shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
 
 import {
   AuthConfiguration,
@@ -109,7 +107,7 @@ server.post("/api/messages", (req: Request, res: Response) => {
 
 const port = Number(process.env["PORT"]) || 3978;
 const host = isProduction ? "0.0.0.0" : "127.0.0.1";
-server
+const listener = server
   .listen(port, host, async () => {
     console.log(
       `\nServer listening on ${host}:${port} for appId ${authConfig.clientId || process.env["connections__serviceConnection__settings__clientId"]} debug ${process.env["DEBUG"]}`,
@@ -119,9 +117,18 @@ server
     console.error(err);
     process.exit(1);
   })
-  .on("close", () => {
+  .on("close", async () => {
     console.log("Server closed - cleaning up timers");
     clearInterval(resyncTimer);
     presenceKeepAlive.stop();
-    process.exit(0);
+    try {
+      await shutdownMicrosoftOpenTelemetry();
+      process.exit(0);
+    } catch (error) {
+      console.error('Telemetry shutdown failed:', error);
+      process.exit(1);
+    }
   });
+
+process.once('SIGINT', () => listener.close());
+process.once('SIGTERM', () => listener.close());
