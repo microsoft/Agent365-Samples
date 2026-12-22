@@ -1,3 +1,15 @@
+<!--
+---
+name: "Chief of Staff Scenario Agent - Node.js"
+page_type: sample
+languages:
+- typescript
+products:
+- agent-365
+description: "Build an autonomous Agent 365 teammate in TypeScript that captures meeting action items into Planner, sends a daily brief, and follows up with owners."
+---
+-->
+
 # Chief of Staff Teammate — `cos-agent`
 
 Autonomous Microsoft Agent 365 teammate that runs a leader's operating rhythm.

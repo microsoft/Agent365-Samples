@@ -239,11 +239,13 @@ dotnet run
 
 #### V3 session examples
 
-Session startup supports optional session kinds, display/browser settings, assigned-pool targeting, MCP protocol selection, and human sign-in readiness. Try the following chat prompts **one session at a time**. Say **"end my session"** before trying another startup example; options cannot be changed on an active or pending session. These are explicit chat choices, not appsettings or environment-variable defaults.
+Session startup supports optional session kinds, display/browser settings, idle timeouts, assigned-pool targeting, MCP protocol selection, and human sign-in readiness. Try the following chat prompts **one session at a time**. Say **"end my session"** before trying another startup example; options cannot be changed on an active or pending session. These are explicit chat choices, not appsettings or environment-variable defaults.
 
 | Scenario | Playground message | Expected `StartSession` arguments |
 |----------|--------------------|-----------------------------------|
 | Existing default behavior | "Open Notepad and type Hello World" | `{}` |
+| Idle timeout only; default agentic kind retained | "Start a W365 session with a 30-minute idle timeout and open Notepad" | `{"sessionProperties":{"idleTimeoutMinutes":30}}` |
+| Explicit kind with idle timeout | "Start a local W365 session with an idle timeout of 1 hour 30 minutes and open Notepad" | `{"sessionKind":"local","sessionProperties":{"idleTimeoutMinutes":90}}` |
 | Properties only; default agentic kind retained | "Start a W365 session with a display 1280 pixels wide by 720 pixels tall using legacy browser mode and open Notepad" | `{"sessionProperties":{"displayWidth":1280,"displayHeight":720,"browserMode":"legacy"}}` |
 | Explicit agentic session | "Start an agentic W365 session with a display 1920 pixels wide by 1080 pixels tall using chromium browser mode and open Notepad" | `{"sessionKind":"agentic","sessionProperties":{"displayWidth":1920,"displayHeight":1080,"browserMode":"chromium"}}` |
 | Explicit local session | "Start a local W365 session and open Notepad" | `{"sessionKind":"local"}` |
@@ -340,6 +342,8 @@ The server queries only the specified assigned pool, without enumerating pools o
 
 To request MCP v2, send `"arguments": {"sessionProperties": {"mcpProtocolVersion": "2.0"}}`. The only accepted version strings are `"1.0"` and `"2.0"`. MCP protocol selection is independent of `sessionKind`: it can be supplied alone or combined with an explicit kind and pool ID. `"2.0"` cannot be combined with `"browserMode": "legacy"`; use `"chromium"` or omit the browser mode. Omission leaves existing startup arguments unchanged. `"1.0"` or omission uses the pool's protocol rather than forcing a downgrade.
 
+To request an idle timeout, send `"arguments": {"sessionProperties": {"idleTimeoutMinutes": 30}}`. The value is a positive Int32 integer in whole minutes: `30` requests 30 minutes and `90` requests 1 hour 30 minutes. It works with or without an explicit `sessionKind` and is forwarded unchanged. Omission preserves W365 defaults. Zero, negative, fractional, non-number, null, and out-of-Int32-range values are rejected before startup. The sample imposes no business upper limit or clamping, including for values above 1440; **W365 enforces the maximum timeout**. Service rejection is surfaced without dropping the requested timeout and retrying.
+
 `StartSession` and `GetSessionDetails` report the resolved `mcpProtocolVersion`, which can differ from the requested value. Missing startup metadata is treated as `"1.0"` for compatibility. The sample retains the resolved version, logs it at startup, and reports it through the status callback when a protocol was explicitly requested. It discovers the tools for the returned session instead of assuming that requesting `"2.0"` guarantees a v2 session. Service availability and pool compatibility still apply; errors do not cause the sample to drop the requested version and retry. The gateway handles the backend protocol, so callers continue using `sessionId` for discovery and remote tool calls. MCP v2 resource-reading support is not added by this sample.
 
 The response retains its existing fields, includes a `sessionId`, and may include `screenShareUrl`, `connectivityUrl` and `awaitingHumanLogin`. A successful human-session start is **not** necessarily ready for remote tools. If `awaitingHumanLogin` is true, present `connectivityUrl` to the human and ask them to open it and sign in promptly; it is not `screenShareUrl`. Retain the same `sessionId` and use bounded progress checks rather than creating another session. Pass that ID when inspecting progress:
@@ -403,9 +407,11 @@ var transport = new SseClientTransportOptions
 
 ### Optional session settings and human sign-in
 
-All W365 session options come **only from explicit chat requests**, for example **"Start a human W365 session at 1600 by 900 using chromium browser mode and open Notepad"**, **"Start a local W365 session using pool ID assigned-pool-id"**, or **"Start a W365 session using MCP v2 and chromium browser mode"**. Session kind, display dimensions, browser mode, pool ID, and MCP protocol version are not read from app settings or environment variables.
+All W365 session options come **only from explicit chat requests**, for example **"Start a human W365 session at 1600 by 900 using chromium browser mode and open Notepad"**, **"Start a local W365 session using pool ID assigned-pool-id"**, **"Start a W365 session using MCP v2 and chromium browser mode"**, or **"Start a W365 session with a 30-minute idle timeout"**. Session kind, display dimensions, idle timeout, browser mode, pool ID, and MCP protocol version are not read from app settings or environment variables.
 
 The chat router extracts options before session startup, without calling remote tools. Incidental words such as "human resources", numbers in a task, resizing an application window, simply opening Chrome, and questions about session settings do not select options. If routing fails or returns invalid, unsupported, or ambiguous options, the turn reports an error instead of starting a potentially unintended default session. Options cannot change or replace an active session: end it first, then explicitly request a new session with the desired options.
+
+Idle timeouts must be explicitly requested for session startup, not inferred from task durations, waits, or sign-in deadlines. The router converts explicit durations exactly to whole minutes (for example, 1 hour 30 minutes becomes `90`); it must reject durations that require rounding rather than silently changing them. Requested idle timeouts are retained with the other per-session options when switching sessions or recovering in-turn.
 
 Without explicit chat options, `StartSession` still receives `{}`. The first example sends `{"sessionKind":"human","sessionProperties":{"displayWidth":1600,"displayHeight":900,"browserMode":"chromium"}}`. Requesting only **"Start a W365 session using legacy browser mode"** sends `{"sessionProperties":{"browserMode":"legacy"}}`; unspecified properties and kind are omitted rather than filled with defaults. Dimensions must be positive integers; browser mode is `chromium` or `legacy`.
 

@@ -82,6 +82,71 @@ def test_google_email_reply_contains_an_entity_not_a_nested_activity(monkeypatch
     assert reply.entities[0].html_body == "Reply"
 
 
+def test_google_lifecycle_notification_does_not_invoke_agent_or_reply(monkeypatch):
+    sample = load_sample(monkeypatch, "google-adk/sample-agent/hosting.py")
+    handlers = {}
+
+    def register(*args, **kwargs):
+        def decorate(handler):
+            handlers[handler.__name__] = handler
+            return handler
+        return decorate
+
+    instance = SimpleNamespace(
+        auth_handler_name=None,
+        conversation_update=register,
+        activity=register,
+        agent_notification=SimpleNamespace(on_agent_notification=register),
+        agent=SimpleNamespace(invoke_agent_with_scope=AsyncMock()),
+    )
+    sample.MyAgent._setup_handlers(instance)
+    context = SimpleNamespace(send_activity=AsyncMock())
+    notification = SimpleNamespace(
+        notification_type=sample.NotificationTypes.AGENT_LIFECYCLE,
+        activity=None,
+    )
+    asyncio.run(handlers["agent_notification_handler"](context, None, notification))
+    instance.agent.invoke_agent_with_scope.assert_not_awaited()
+    context.send_activity.assert_not_awaited()
+
+
+def test_google_local_template_defaults_to_public_gemini():
+    from dotenv import dotenv_values
+
+    settings = dotenv_values(SAMPLES / "google-adk/sample-agent/.env.template")
+    assert settings["GOOGLE_GENAI_USE_VERTEXAI"] == "FALSE"
+    assert "GOOGLE_APPLICATION_CREDENTIALS" not in settings
+
+
+@pytest.mark.parametrize("variable,value,production", [
+    ("PYTHON_ENVIRONMENT", "production", False),
+    ("ENVIRONMENT", "production", True),
+    ("PYTHON_ENVIRONMENT", "development", False),
+])
+def test_google_production_flag_controls_jwt_middleware(monkeypatch, variable, value, production):
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *args, **kwargs: False)
+    monkeypatch.setitem(sys.modules, "agent", SimpleNamespace(GoogleADKAgent=Mock()))
+    for key in ("WEBSITE_SITE_NAME", "K_SERVICE", "ENVIRONMENT", "PYTHON_ENVIRONMENT",
+                "AGENTIC_TENANT_ID"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv(variable, value)
+    for key, setting in {
+        "CLIENTID": "00000000-0000-0000-0000-000000000001",
+        "TENANTID": "00000000-0000-0000-0000-000000000002",
+        "CLIENTSECRET": "offline-test-credential",
+    }.items():
+        monkeypatch.setenv("CONNECTIONS__SERVICE_CONNECTION__SETTINGS__" + key, setting)
+    sample = load_sample(monkeypatch, "google-adk/sample-agent/main.py")
+    monkeypatch.setattr(sample, "AgentAuthConfiguration", Mock())
+    run = Mock()
+    monkeypatch.setattr(sample, "run_app", run)
+    sample.start_server(SimpleNamespace(adapter=object()))
+    app = run.call_args.args[0]
+    has_jwt = any(middleware.__name__ == "selective_jwt_auth" for middleware in app.middlewares)
+    assert has_jwt is production
+    assert run.call_args.kwargs["host"] == ("0.0.0.0" if production else "localhost")
+
+
 def test_distro_pipeline_preserves_turn_identity_and_parenting():
     # Configuring a provider is process-wide and can only be done once.
     subprocess.run([sys.executable, __file__], check=True, timeout=90)

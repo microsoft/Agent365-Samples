@@ -11,10 +11,11 @@ public sealed record W365SessionOptions(
     int? DisplayHeight = null,
     string? BrowserMode = null,
     string? PoolId = null,
-    string? McpProtocolVersion = null)
+    string? McpProtocolVersion = null,
+    int? IdleTimeoutMinutes = null)
 {
     internal bool HasExplicitOptions =>
-        SessionKind != null || DisplayWidth != null || DisplayHeight != null || BrowserMode != null || PoolId != null || McpProtocolVersion != null;
+        SessionKind != null || DisplayWidth != null || DisplayHeight != null || BrowserMode != null || PoolId != null || McpProtocolVersion != null || IdleTimeoutMinutes != null;
 
     internal static W365SessionOptions FromChat(string? sessionKind, JsonElement properties)
     {
@@ -23,6 +24,7 @@ public sealed record W365SessionOptions(
         string? browserMode = null;
         string? poolId = null;
         string? mcpProtocolVersion = null;
+        int? idleTimeoutMinutes = null;
         if (properties.ValueKind != JsonValueKind.Null)
         {
             if (properties.ValueKind != JsonValueKind.Object)
@@ -37,10 +39,13 @@ public sealed record W365SessionOptions(
                 switch (property.Name)
                 {
                     case "displayWidth":
-                        displayWidth = ReadDimension(property.Value, property.Name);
+                        displayWidth = ReadPositiveInteger(property.Value, property.Name);
                         break;
                     case "displayHeight":
-                        displayHeight = ReadDimension(property.Value, property.Name);
+                        displayHeight = ReadPositiveInteger(property.Value, property.Name);
+                        break;
+                    case "idleTimeoutMinutes":
+                        idleTimeoutMinutes = ReadPositiveInteger(property.Value, property.Name);
                         break;
                     case "browserMode" when property.Value.ValueKind == JsonValueKind.String:
                         browserMode = property.Value.GetString();
@@ -57,16 +62,16 @@ public sealed record W365SessionOptions(
             }
         }
 
-        var options = new W365SessionOptions(sessionKind, displayWidth, displayHeight, browserMode, poolId, mcpProtocolVersion);
+        var options = new W365SessionOptions(sessionKind, displayWidth, displayHeight, browserMode, poolId, mcpProtocolVersion, idleTimeoutMinutes);
         options.Validate();
         return options;
     }
 
-    private static int ReadDimension(JsonElement value, string name)
+    private static int ReadPositiveInteger(JsonElement value, string name)
     {
-        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var dimension) || dimension <= 0)
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number) || number <= 0)
             throw new InvalidOperationException($"The session {name} requested in chat must be a positive integer.");
-        return dimension;
+        return number;
     }
 
     private void Validate()
@@ -75,6 +80,8 @@ public sealed record W365SessionOptions(
             throw new InvalidOperationException("The session kind requested in chat must be local, human or agentic, or omitted.");
         if (DisplayWidth is <= 0 || DisplayHeight is <= 0)
             throw new InvalidOperationException("The session display dimensions requested in chat must be positive integers.");
+        if (IdleTimeoutMinutes is <= 0)
+            throw new InvalidOperationException("The session idleTimeoutMinutes requested in chat must be a positive integer in minutes.");
         if (BrowserMode is not (null or "chromium" or "legacy"))
             throw new InvalidOperationException("The session browser mode requested in chat must be chromium or legacy, or omitted.");
         if (McpProtocolVersion is not (null or "1.0" or "2.0"))
@@ -101,6 +108,7 @@ public sealed record W365SessionOptions(
         if (BrowserMode != null) properties["browserMode"] = BrowserMode;
         if (PoolId != null) properties["poolId"] = PoolId;
         if (McpProtocolVersion != null) properties["mcpProtocolVersion"] = McpProtocolVersion;
+        if (IdleTimeoutMinutes is { } minutes) properties["idleTimeoutMinutes"] = minutes;
         if (properties.Count > 0) arguments["sessionProperties"] = properties;
         return arguments;
     }
