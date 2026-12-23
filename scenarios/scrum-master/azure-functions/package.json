@@ -17,7 +17,7 @@
     },
     "devDependencies": {
         "@types/node": "^20.14.9",
-        "rimraf": "^5.0.0",
+        "rimraf": "^6.1.6",
         "typescript": "^5.9.2"
     },
     "overrides": {
