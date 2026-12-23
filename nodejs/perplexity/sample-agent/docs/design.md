@@ -9,7 +9,7 @@ This sample demonstrates an agent built using Perplexity AI as the orchestrator.
 - Perplexity API integration
 - Search-augmented generation
 - Citation handling
-- MCP tool integration
+- Perplexity provider-side web search (no MCP tool integration)
 - Microsoft Agent 365 observability
 
 ## Architecture
