@@ -1,0 +1,45 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: CI - Scrum Master Scenario
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scenario-scrum-master:
+    name: Scrum Master Scenario (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ['22', '24']
+    defaults:
+      run:
+        working-directory: ./scenarios/scrum-master
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: |
+            scenarios/scrum-master/package-lock.json
+            scenarios/scrum-master/azure-functions/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+      - name: Install timer dependencies
+        run: npm ci
+        working-directory: ./scenarios/scrum-master/azure-functions
+      - name: Build timers
+        run: npm run build
+        working-directory: ./scenarios/scrum-master/azure-functions
