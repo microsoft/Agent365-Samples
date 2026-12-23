@@ -60,7 +60,8 @@ information — always available with no API calls or token acquisition:
 | `activity.from.name` | Display name as known to the channel |
 | `activity.from.aadObjectId` | Azure AD Object ID — use this to call Microsoft Graph |
 
-The sample logs these fields at the start of every message turn.
+Telemetry uses the human caller's `aadObjectId` separately from the runtime agent
+application ID and agent user ID. The sample does not print caller identity details.
 
 ## Copilot Studio Setup
 
@@ -205,6 +206,40 @@ hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
    ```
 
 The agent will start listening on `http://localhost:3978/api/messages`.
+For a public tunnel, set `NODE_ENV=production` to retain signed-request validation.
+Readiness is available at `/api/health`.
+
+### Agent 365 turn scopes
+
+The sample uses the dedicated app-only resolver and S2S telemetry bootstrap.
+Copilot Studio workload calls retain agentic-user authentication. Turn scopes use
+the incoming runtime agent/tenant identity, with the dedicated `AGENT365_OBS_*`
+instance configuration as the fallback. No blueprint or placeholder identity is
+substituted for a missing runtime agent identity. Turns without a valid identity
+log a warning and continue without top-level A365 scopes.
+
+For diagnostics, enable both `OTEL_LOG_LEVEL=INFO` and
+`A365_OBSERVABILITY_LOG_LEVEL=info|warn|error`. Export remains opt-in.
+
+`invoke_agent`, `chat`, and `output_messages` scopes capture prompts and replies.
+Use non-sensitive test prompts and follow your tenant's telemetry retention policy.
+Durable replay is disabled during the migration from delegated telemetry.
+Tools executed inside the remote Copilot Studio agent are not local MCP calls:
+confirm read-only execution using the remote agent's run/tool evidence. This bridge
+does not fabricate `execute_tool` spans for calls it cannot observe.
+
+### Focused validation
+
+```bash
+npm install
+npm test
+npm ls --all
+```
+
+Sample tests cover turn identity binding and scope cleanup. The repository's
+`tests/observability` suite covers the shared app-only resolver contract.
+No tenant permissions or identities are created by these tests. Successful export
+does not by itself prove visibility in Teams, Defender, Purview, or MAC Activity.
 
 ## Sending Multiple Messages in Teams
 

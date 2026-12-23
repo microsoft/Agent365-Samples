@@ -8,8 +8,8 @@ import { Activity, ActivityTypes } from '@microsoft/agents-activity';
 import '@microsoft/agents-a365-notifications';
 import { AgentNotificationActivity, NotificationType, createEmailResponseActivity } from '@microsoft/agents-a365-notifications';
 
-// Observability Imports
-import { BaggageBuilder } from '@microsoft/opentelemetry';
+// A365 Observability — best-effort instrumentation (verify against official sample)
+import { traceAgentTurn } from './observability/turn';
 
 import { Client, getClient } from './client';
 
@@ -55,8 +55,7 @@ export class MyAgent extends AgentApplication<TurnState> {
   async handleAgentMessageActivity(turnContext: TurnContext, state: TurnState): Promise<void> {
     const userMessage = turnContext.activity.text?.trim() || '';
 
-    const from = turnContext.activity?.from;
-    console.log(`Turn received from user — DisplayName: '${from?.name ?? "(unknown)"}', UserId: '${from?.id ?? "(unknown)"}', AadObjectId: '${from?.aadObjectId ?? "(none)"}'`);
+    console.log('Copilot Studio message turn received.');
 
     if (!userMessage) {
       await turnContext.sendActivity('Please send me a message and I\'ll forward it to Copilot Studio!');
@@ -74,7 +73,7 @@ export class MyAgent extends AgentApplication<TurnState> {
     const startTypingLoop = () => {
       typingInterval = setInterval(() => {
         turnContext.sendActivity({ type: 'typing' } as Activity).catch(() => {
-          // Typing indicator failed — non-critical, continue
+          console.warn('Unable to refresh the typing indicator.');
         });
       }, 4000);
     };
@@ -82,38 +81,18 @@ export class MyAgent extends AgentApplication<TurnState> {
 
     startTypingLoop();
 
-    const baggageScope = new BaggageBuilder()
-      .sessionDescription('Copilot Studio integration session')
-      .agentId(turnContext.activity.recipient?.agenticAppId || process.env.AGENT365_OBS_AGENT_ID)
-      .agentName(turnContext.activity.recipient?.name)
-      .agentAuid(turnContext.activity.recipient?.aadObjectId)
-      .agentBlueprintId(turnContext.activity.recipient?.agenticAppBlueprintId)
-      .userId(turnContext.activity.from?.aadObjectId || turnContext.activity.from?.id)
-      .userName(turnContext.activity.from?.name)
-      .conversationId(turnContext.activity.conversation?.id)
-      .conversationItemLink(turnContext.activity.serviceUrl)
-      .channelName(turnContext.activity.channelId)
-      .tenantId(turnContext.activity.recipient?.tenantId
-        || turnContext.activity.getAgenticTenantId()
-        || turnContext.activity.conversation?.tenantId
-        || process.env.AGENT365_OBS_TENANT_ID)
-      .build();
-
     try {
-      await baggageScope.run(async () => {
-        try {
-          const client: Client = await getClient(this.authorization, MyAgent.authHandlerName, turnContext);
-          const response = await client.invokeInferenceScope(userMessage);
-          await turnContext.sendActivity(response);
-        } catch (error) {
-          console.error('Copilot Studio query error:', error);
-          const err = error as any;
-          await turnContext.sendActivity(`Error communicating with Copilot Studio: ${err.message || err}`);
-        }
+      await traceAgentTurn(turnContext, userMessage, async () => {
+        const client: Client = await getClient(this.authorization, MyAgent.authHandlerName, turnContext);
+        const response = await client.invokeInferenceScope(userMessage);
+        await turnContext.sendActivity(response);
+        return response;
       });
+    } catch (error) {
+      console.error('Copilot Studio query error:', error);
+      await turnContext.sendActivity('Unable to communicate with Copilot Studio. Please try again later.');
     } finally {
       stopTypingLoop();
-      baggageScope.dispose();
     }
   }
 
@@ -153,21 +132,18 @@ export class MyAgent extends AgentApplication<TurnState> {
     }
 
     try {
-      const client: Client = await getClient(this.authorization, MyAgent.authHandlerName, context);
-
       // Build a prompt with the email context
       const emailPrompt = `You have received an email from ${context.activity.from?.name || 'unknown sender'}. ` +
         `Email ID: '${emailNotification.id}', ` +
         `Conversation ID: '${emailNotification.conversationId}'. ` +
         `Please process this email and provide a helpful response.`;
 
-      // Forward to Copilot Studio and get response
-      const response = await client.invokeInferenceScope(emailPrompt);
-
-      const emailResponseActivity = createEmailResponseActivity(
-        response || 'I have processed your email but do not have a response at this time.'
-      );
-      await context.sendActivity(emailResponseActivity);
+      await traceAgentTurn(context, emailPrompt, async () => {
+        const client: Client = await getClient(this.authorization, MyAgent.authHandlerName, context);
+        const response = await client.invokeInferenceScope(emailPrompt);
+        await context.sendActivity(createEmailResponseActivity(response));
+        return response;
+      });
     } catch (error) {
       console.error('Email notification error:', error);
       const errorResponse = createEmailResponseActivity('Unable to process your email at this time.');

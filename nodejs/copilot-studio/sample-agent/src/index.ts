@@ -33,7 +33,6 @@ const port = process.env.PORT ? parseInt(process.env.PORT) : 3978;
 const host = isProduction ? '0.0.0.0' : '127.0.0.1';
 const listener = server.listen(port, host, async () => {
   console.log(`\nCopilot Studio Agent listening on http://${host}:${port}`);
-  console.log(`AppId: ${authConfig.clientId || 'not configured'}`);
   console.log(`Debug: ${process.env.DEBUG || 'disabled'}`);
 }).on('error', async (err: unknown) => {
   console.error('Server error:', err);
