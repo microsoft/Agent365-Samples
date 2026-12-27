@@ -86,7 +86,8 @@ class McsClient implements Client {
         }
       }
 
-      return responses.join('\n') || 'No response from Copilot Studio agent.';
+      if (!responses.length) throw new Error('Copilot Studio returned no text response.');
+      return responses.join('\n');
     } catch (error) {
       console.error('Error sending message to Copilot Studio:', error);
       throw error;
