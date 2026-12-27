@@ -89,7 +89,7 @@ const server = express();
 server.use(express.json());
 
 // Health endpoint - placed BEFORE auth middleware so it doesn't require authentication
-server.get("/health", (_req: Request, res: Response) => {
+server.get(["/health", "/api/health"], (_req: Request, res: Response) => {
   res.status(200).json({
     status: "healthy",
     timestamp: new Date().toISOString(),
@@ -98,9 +98,9 @@ server.get("/health", (_req: Request, res: Response) => {
 
 server.use(authorizeJWT(authConfig));
 
-server.post("/api/messages", (req: Request, res: Response) => {
+server.post("/api/messages", async (req: Request, res: Response) => {
   const adapter = agentApplication.adapter as CloudAdapter;
-  adapter.process(req, res, async (context) => {
+  await adapter.process(req, res, async (context) => {
     await agentApplication.run(context);
   });
 });
@@ -110,25 +110,29 @@ const host = isProduction ? "0.0.0.0" : "127.0.0.1";
 const listener = server
   .listen(port, host, async () => {
     console.log(
-      `\nServer listening on ${host}:${port} for appId ${authConfig.clientId || process.env["connections__serviceConnection__settings__clientId"]} debug ${process.env["DEBUG"]}`,
+      `\nServer listening on ${host}:${port}; JWT validation ${isProduction ? "enabled" : "local-development mode"}`,
     );
   })
   .on("error", async (err: unknown) => {
     console.error(err);
     process.exit(1);
   })
-  .on("close", async () => {
+  .on("close", () => {
     console.log("Server closed - cleaning up timers");
     clearInterval(resyncTimer);
     presenceKeepAlive.stop();
-    try {
-      await shutdownMicrosoftOpenTelemetry();
-      process.exit(0);
-    } catch (error) {
-      console.error('Telemetry shutdown failed:', error);
-      process.exit(1);
-    }
   });
 
-process.once('SIGINT', () => listener.close());
-process.once('SIGTERM', () => listener.close());
+async function shutdown() {
+  clearInterval(resyncTimer);
+  presenceKeepAlive.stop();
+  listener.close();
+  try {
+    await shutdownMicrosoftOpenTelemetry();
+  } catch {
+    console.error("Unable to flush A365 telemetry during shutdown.");
+    process.exitCode = 1;
+  }
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);

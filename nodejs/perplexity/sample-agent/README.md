@@ -15,9 +15,8 @@ description: "Build a Perplexity agent in TypeScript with Agent 365 observabilit
 
 This sample demonstrates how to build an agent using Perplexity in Node.js with the Microsoft Agent 365 SDK. It covers:
 
-- **Observability**: End-to-end tracing, caching, and monitoring for agent applications
-- **Notifications**: Services and models for managing user notifications
-- **Tools**: Model Context Protocol tools for building advanced agent solutions
+- **Observability**: Agent invocation, Perplexity inference, and response-delivery spans
+- **Search**: Perplexity's provider-side web search and citations (not MCP execution)
 - **Hosting Patterns**: Hosting with Microsoft 365 Agents SDK
 
 This sample uses the following Microsoft Agents and Agent 365 packages:
@@ -30,7 +29,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 ## Prerequisites
 
-- Node.js 22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+
+- Node.js `^22.23.4 || ^24.22.1 || >=26.12.1` (required by the unified telemetry distro)
 - Microsoft Agent 365 SDK
 - Perplexity API credentials
 
@@ -62,9 +61,10 @@ deployments should reuse the hosting connection per agent/tenant instead of shar
 this static provider.
 
 Sovereign clouds are not supported by this sample provider because the authority is
-hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
-`Agent365.Observability.OtelWrite` application-role step printed by
-`a365 setup all --aiteammate`; AI Teammate S2S without it has not been validated.
+hard-coded to `login.microsoftonline.com`. Authorization depends on the existing
+agent/blueprint registration and tenant service policy. Verify export using the
+configured instance; do not change permissions automatically to resolve an export
+failure.
 
 
 ## Working with User Identity
@@ -78,8 +78,11 @@ information — always available with no API calls or token acquisition:
 | `activity.from.name` | Display name as known to the channel |
 | `activity.from.aadObjectId` | Azure AD Object ID — use this to call Microsoft Graph |
 
-The sample logs these fields at the start of every message turn and injects the display name
-into the LLM system instructions for personalized responses.
+The sample injects the display name into the LLM system instructions for personalized
+responses. Telemetry uses the human caller's Entra object ID, not the Teams channel ID.
+The runtime `recipient.agenticAppId` identifies the exporting agent; the blueprint
+ID is recorded separately. Turns without a valid runtime agent/tenant pair still
+receive model responses, but skip A365 tracing with an explicit warning.
 
 ## Sending Multiple Messages in Teams
 
@@ -127,6 +130,54 @@ try {
 ## Running the Agent
 
 To set up and test this agent, refer to the [Configure Agent Testing](https://learn.microsoft.com/microsoft-agent-365/developer/testing?tabs=nodejs) guide for complete instructions.
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.template .env }
+# Fill in the Perplexity key, existing hosting credentials and dedicated OBS settings locally.
+npm install
+npm test
+npm start
+```
+
+Do not overwrite an existing `.env`. Keep it out of source control. The repository
+ignores npm lockfiles; dependency validation must include fresh `npm install`
+resolution, not only a previously installed dependency tree.
+
+Production installs retain TypeScript and its type dependencies so the existing
+`npm install --omit=dev` followed by `npm run build` deployment path still works.
+The template defaults to `NODE_ENV=development` for local Agents Playground testing.
+Before deploying to Azure App Service, set `NODE_ENV=production` in the App Service
+application settings. Use the same setting when exposing the sample through a
+public tunnel: it enables JWT validation and binds the server to `0.0.0.0`.
+Anonymous tunnel access does not bypass application authentication. Both `/health`
+and `/api/health` are unauthenticated health endpoints.
+
+Failed turns log the error name, message and HTTP status when available, even
+when telemetry export is disabled. Request/response objects are not dumped.
+
+### Agent 365 telemetry
+
+The sample uses the stable `@microsoft/opentelemetry` distro. Configure the
+`AGENT365_OBS_*` settings above and set `ENABLE_A365_OBSERVABILITY_EXPORTER=true`.
+It initializes before the agent modules and emits nested `invoke_agent`, `chat`,
+and `output_messages` spans. The Perplexity SDK has no framework adapter here,
+so those scopes are manually instrumented; validate real exports before production.
+
+Telemetry uses S2S transport with an app-only token for the runtime agent identity.
+The dedicated resolver uses the configured blueprint credential for the FMI
+assertion and validates the token's principal, tenant, audience, expiry, response
+shape and app-only claims. Workload authorization is unchanged. Reuse an existing
+agent instance rather than configuring the blueprint ID as the exporting identity.
+
+For export diagnostics, uncomment both `OTEL_LOG_LEVEL` and
+`A365_OBSERVABILITY_LOG_LEVEL` in the environment template. Export acceptance is
+not proof of downstream Defender/Purview visibility; verify the current run's time
+window independently. Shutdown flushes pending telemetry.
+
+This sample does not register or execute MCP tools, so it does not emit
+`execute_tool` spans. Perplexity search results are not evidence of MCP execution.
+Presence credentials are optional; leave both unset to skip registry/presence
+updates without blocking startup.
 
 ## Support
 

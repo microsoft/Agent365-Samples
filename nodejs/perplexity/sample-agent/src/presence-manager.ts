@@ -64,9 +64,6 @@ function requiredEnv(name: string): string {
   return v;
 }
 
-const PRESENCE_CLIENT_ID = requiredEnv("PRESENCE_CLIENTID");
-const PRESENCE_CLIENT_SECRET = requiredEnv("PRESENCE_CLIENTSECRET");
-
 /**
  * Creates a unique key for a presence target based on sessionId, tenantId, and userId.
  * @param sessionId The application (client) ID used as presence sessionId.
@@ -87,8 +84,8 @@ function presenceCacheKey(sessionId: string, tenantId: string, userId: string) {
 function getGraphClientForTenant(tenantId: string): Client {
   const credential = new ClientSecretCredential(
     tenantId,
-    PRESENCE_CLIENT_ID,
-    PRESENCE_CLIENT_SECRET,
+    requiredEnv("PRESENCE_CLIENTID"),
+    requiredEnv("PRESENCE_CLIENTSECRET"),
   );
 
   const authProvider = new TokenCredentialAuthenticationProvider(credential, {
