@@ -32,7 +32,6 @@
     "uuid": "^11.1.1"
   },
   "devDependencies": {
-    "@azure/monitor-opentelemetry-exporter": "^1.0.0-beta.32",
     "@babel/cli": "^7.28.3",
     "@babel/core": "^7.28.4",
     "@babel/preset-env": "^7.28.3",
@@ -41,6 +40,9 @@
     "nodemon": "^3.1.10",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.2"
+  },
+  "overrides": {
+    "@azure/monitor-opentelemetry-exporter": "1.0.0-beta.47"
   },
   "engines": {
     "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
