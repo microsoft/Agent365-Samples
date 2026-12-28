@@ -10,24 +10,24 @@ Agent 365 Observability inference-scope telemetry to every call.
 
 import logging
 import os
-import time
 from typing import Protocol
-
-from microsoft_agents.activity import Activity, ActivityTypes
-from microsoft_agents.hosting.core import Authorization, TurnContext
-from microsoft_agents.copilotstudio.client import (
-    CopilotClient,
-    ConnectionSettings,
-)
 
 # Observability imports — use the Microsoft OpenTelemetry distro package
 from microsoft.opentelemetry.a365.core import (
-    InferenceScope,
+    AgentDetails,
     InferenceCallDetails,
     InferenceOperationType,
-    AgentDetails,
+    InferenceScope,
     Request,
 )
+from microsoft_agents.activity import Activity, ActivityTypes
+from microsoft_agents.copilotstudio.client import (
+    ConnectionSettings,
+    CopilotClient,
+)
+from microsoft_agents.hosting.core import Authorization, TurnContext
+
+from observability import activity_attributes, conversation_id, runtime_identity
 
 logger = logging.getLogger(__name__)
 
@@ -119,15 +119,13 @@ class McsClient:
         telemetry attributes.
         """
         # Read identity from the incoming activity (set by the A365 platform).
-        recipient = context.activity.recipient
-        agent_id = (
-            getattr(recipient, "agentic_app_id", None)
-            or os.getenv("AGENTIC_APP_ID", "")
-        )
-        tenant_id = (
-            getattr(recipient, "tenant_id", None)
-            or os.getenv("AGENTIC_TENANT_ID", "")
-        )
+        tenant_id, agent_id = runtime_identity(context)
+        if (
+            not tenant_id
+            or not agent_id
+            or os.getenv("ENABLE_OBSERVABILITY", "true").lower() != "true"
+        ):
+            return await self.invoke_agent(prompt)
 
         inference_details = InferenceCallDetails(
             operationName=InferenceOperationType.CHAT,
@@ -143,14 +141,13 @@ class McsClient:
 
         request = Request(
             content=prompt,
-            conversation_id=self._conversation_id or f"conv-{int(time.time() * 1000)}",
+            conversation_id=conversation_id(context),
         )
 
         response = ""
         # InferenceScope.start(request, details, agent_details) — positional args
-        with InferenceScope.start(
-            request, inference_details, agent_details
-        ) as scope:
+        with InferenceScope.start(request, inference_details, agent_details) as scope:
+            scope.record_attributes(activity_attributes(context))
             try:
                 response = await self.invoke_agent(prompt)
                 scope.record_input_messages([prompt])
@@ -201,8 +198,7 @@ async def get_client(
         )
         if not token_result or not token_result.token:
             raise RuntimeError(
-                "Failed to acquire token for Copilot Studio. "
-                "User may need to sign in."
+                "Failed to acquire token for Copilot Studio. User may need to sign in."
             )
         token = token_result.token
     else:

@@ -10,8 +10,29 @@ For comprehensive documentation and guidance on building agents with the Microso
 
 - **Copilot Studio Integration** — Forward messages to a published low-code Copilot Studio agent via `CopilotClient`
 - **Notifications** — Handle email notifications from Agent 365 and return responses via `EmailResponse`
-- **Observability** — End-to-end tracing with `InferenceScope`, `BaggageBuilder`, and `AgenticTokenCache`
+- **Observability** — `InvokeAgentScope`, `InferenceScope`, and `OutputScope` share incoming conversation/caller/channel context. Export uses app-only S2S tokens acquired through the existing hosting connection; agentic-user tokens are only for Copilot Studio workload calls. Without a real runtime agent/tenant identity, tracing is skipped while messages still work.
 - **Hosting Patterns** — Hosting with the Microsoft 365 Agents SDK (Python / aiohttp) including typing indicators and multiple-message patterns
+
+### Read-only validation safeguards
+
+For Teams/public-tunnel testing, set `AUTH_HANDLER_NAME=AGENTIC` and configure
+`CLIENT_ID`, `TENANT_ID`, and `CLIENT_SECRET` from the existing hosting blueprint.
+Authenticated or `ENVIRONMENT=production` hosting fails at startup if these are
+missing; local anonymous Playground testing remains available. Keep JWT validation
+on for `/api/messages`; `/api/health` is intentionally unauthenticated.
+
+Set `PORT=3978` and stop the previous sample before starting this one. The server
+never switches silently to another port when the shared endpoint is occupied.
+Set `ENABLE_EMAIL_RESPONSES=false` for read-only validation: email notifications
+are skipped before querying Copilot Studio or sending a response. Existing users
+who omit this setting retain the prior email-response behavior.
+
+This sample proxies Copilot Studio; it does not execute MCP tools locally. Confirm
+MCP calls using the published Copilot Studio agent's tool execution history and
+correlated downstream telemetry, not an answer that merely claims to use a tool.
+
+Run focused tests with `python -m pytest -q test_observability.py`. These tests use
+synthetic identities and in-memory spans; they do not prove tenant ingestion.
 
 ## Prerequisites
 

@@ -12,7 +12,7 @@ with Agent 365 Observability, Notification handling, and JWT authentication.
 import asyncio
 import logging
 import os
-import socket
+from contextlib import contextmanager
 from os import environ
 
 from aiohttp.web import Application, Request, Response, json_response, run_app
@@ -21,18 +21,31 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from microsoft_agents.activity import (  # noqa: E402
-    load_configuration_from_env,
-    Activity,
-    ActivityTypes,
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from microsoft.opentelemetry.a365.core import (
+    AgentDetails,
+    BaggageBuilder,
+    InvokeAgentScope,
+    InvokeAgentScopeDetails,
+    OutputScope,
 )
-from microsoft_agents.authentication.msal import MsalConnectionManager  # noqa: E402
-from microsoft_agents.hosting.aiohttp import (  # noqa: E402
+from microsoft.opentelemetry.a365.core import Request as TelemetryRequest
+from microsoft.opentelemetry.a365.core.models.caller_details import CallerDetails
+from microsoft.opentelemetry.a365.core.models.response import (
+    Response as TelemetryResponse,
+)
+from microsoft.opentelemetry.a365.core.models.user_details import UserDetails
+from microsoft_agents.activity import (
+    Activity,
+    load_configuration_from_env,
+)
+from microsoft_agents.authentication.msal import MsalConnectionManager
+from microsoft_agents.hosting.aiohttp import (
     CloudAdapter,
     jwt_authorization_middleware,
     start_agent_process,
 )
-from microsoft_agents.hosting.core import (  # noqa: E402
+from microsoft_agents.hosting.core import (
     AgentApplication,
     AgentAuthConfiguration,
     AuthenticationConstants,
@@ -42,25 +55,21 @@ from microsoft_agents.hosting.core import (  # noqa: E402
     TurnContext,
     TurnState,
 )
-from microsoft_agents_a365.notifications.agent_notification import (  # noqa: E402
+from microsoft_agents_a365.notifications import EmailResponse
+from microsoft_agents_a365.notifications.agent_notification import (
     AgentNotification,
-    NotificationTypes,
     AgentNotificationActivity,
     ChannelId,
-)
-from microsoft_agents_a365.notifications import EmailResponse  # noqa: E402
-from microsoft.opentelemetry import use_microsoft_opentelemetry  # noqa: E402
-from microsoft.opentelemetry.a365.core import BaggageBuilder  # noqa: E402
-from microsoft.opentelemetry.a365.hosting.token_cache_helpers import (  # noqa: E402
-    AgenticTokenCache,
-    AgenticTokenStruct,
-)
-from microsoft.opentelemetry.a365.runtime import (  # noqa: E402
-    get_observability_authentication_scope,
+    NotificationTypes,
 )
 
-from agent import MyAgent  # noqa: E402
-
+from agent import MyAgent
+from observability import (
+    AppTokenResolver,
+    activity_attributes,
+    conversation_id,
+    runtime_identity,
+)
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -83,18 +92,10 @@ logger = logging.getLogger(__name__)
 agents_sdk_config = load_configuration_from_env(environ)
 
 # ---------------------------------------------------------------------------
-# Observability token cache (docs: "Agentic token cache with Agent Framework apps")
+# App-only telemetry tokens; workload authentication remains agentic-user.
 # ---------------------------------------------------------------------------
-# The token is acquired at runtime from TurnContext (incoming message) — NOT
-# from static env vars.  The sync resolver is called by the batch exporter
-# thread; the async handler refreshes the cache on each turn.
-_token_cache = AgenticTokenCache()
-_cached_tokens: dict[tuple[str, str], str | None] = {}
-
-
-def _sync_token_resolver(agent_id: str, tenant_id: str) -> str | None:
-    """Sync resolver called by the OpenTelemetry exporter thread."""
-    return _cached_tokens.get((agent_id, tenant_id))
+# A365 Observability — best-effort instrumentation (verify against official sample)
+OBS_TOKENS = AppTokenResolver()
 
 
 # ---------------------------------------------------------------------------
@@ -139,54 +140,19 @@ class CopilotStudioAgentHost:
     async def _setup_observability_token(
         self, context: TurnContext, tenant_id: str, agent_id: str
     ) -> None:
-        """Register observability token from the TurnContext (incoming message).
-
-        Uses the AgenticTokenCache pattern from the docs — the token is
-        acquired at runtime via OBO auth, not from static env vars.
-        """
-        if not self.auth_handler_name:
-            logger.debug("No auth handler — skipping observability token registration")
+        """Prefetch an app-only token without changing workload authentication."""
+        if environ.get("ENABLE_OBSERVABILITY", "true").lower() != "true":
             return
-
         try:
-            _token_cache.register_observability(
-                agent_id=agent_id,
-                tenant_id=tenant_id,
-                token_generator=AgenticTokenStruct(
-                    authorization=self.agent_app.auth,
-                    turn_context=context,
-                ),
-                observability_scopes=get_observability_authentication_scope(),
+            await OBS_TOKENS.prefetch(self.connection_manager, tenant_id, agent_id)
+        except Exception as exc:
+            logger.exception(
+                "App-only observability token unavailable (%s)", type(exc).__name__
             )
-            token = await _token_cache.get_observability_token(agent_id, tenant_id)
-            _cached_tokens[(agent_id, tenant_id)] = token.token if token else None
-            logger.debug(
-                "Observability token refreshed for agent_id=%s, tenant_id=%s",
-                agent_id, tenant_id,
-            )
-        except Exception:
-            logger.warning("Failed to refresh observability token", exc_info=True)
 
     async def _validate_agent_and_setup_context(self, context: TurnContext):
         """Validate agent availability and set up observability context."""
-        # Playground sends a minimal recipient (id + name only).
-        # Fall back to env vars so observability baggage is still populated.
-        # NOTE: Use agentic_app_id (app instance ID), NOT agentic_user_id.
-        recipient = context.activity.recipient
-        tenant_id = (
-            getattr(recipient, "tenant_id", None)
-            or os.getenv("AGENTIC_TENANT_ID", "")
-        )
-        agent_id = (
-            getattr(recipient, "agentic_app_id", None)
-            or os.getenv("AGENTIC_APP_ID", "")
-        )
-        logger.info(
-            "Observability identity — agent_id: '%s', tenant_id: '%s', source: %s",
-            agent_id,
-            tenant_id,
-            "activity.recipient" if getattr(recipient, "agentic_app_id", None) else "env",
-        )
+        tenant_id, agent_id = runtime_identity(context)
 
         if not self.agent_instance:
             logger.error("Agent not available")
@@ -195,6 +161,73 @@ class CopilotStudioAgentHost:
 
         await self._setup_observability_token(context, tenant_id, agent_id)
         return tenant_id, agent_id
+
+    # A365 Observability — best-effort instrumentation (verify against official sample)
+    @contextmanager
+    def _invocation(self, context, tenant_id, agent_id):
+        if (
+            not tenant_id
+            or not agent_id
+            or environ.get("ENABLE_OBSERVABILITY", "true").lower() != "true"
+        ):
+            yield None
+            return
+        activity = context.activity
+        recipient = activity.recipient
+        caller_id = getattr(activity.from_property, "aad_object_id", None)
+        user = UserDetails(user_id=caller_id) if caller_id else None
+        run_id = conversation_id(context)
+        channel = str(activity.channel_id or "unknown")
+        blueprint_id = environ.get(
+            "CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID", ""
+        )
+        details = AgentDetails(
+            agent_id=agent_id,
+            tenant_id=tenant_id,
+            agent_name="Copilot Studio Sample Agent",
+            agent_blueprint_id=blueprint_id or None,
+            agentic_user_id=getattr(recipient, "agentic_user_id", None),
+        )
+        request = TelemetryRequest(content=activity.text or "", conversation_id=run_id)
+        baggage = (
+            BaggageBuilder()
+            .tenant_id(tenant_id)
+            .agent_id(agent_id)
+            .agent_name(details.agent_name)
+            .conversation_id(run_id)
+            .session_id(run_id)
+            .channel_name(channel)
+        )
+        if blueprint_id:
+            baggage.agent_blueprint_id(blueprint_id)
+        if caller_id:
+            baggage.user_id(caller_id)
+        if details.agentic_user_id:
+            baggage.agentic_user_id(details.agentic_user_id)
+        with (
+            baggage.build(),
+            InvokeAgentScope.start(
+                request,
+                InvokeAgentScopeDetails(),
+                details,
+                CallerDetails(user_details=user) if user else None,
+            ) as scope,
+        ):
+            scope.record_attributes(activity_attributes(context))
+            scope.record_input_messages([activity.text or ""])
+            yield (scope, request, details, user)
+
+    async def _send_output(self, context, response, invocation):
+        if invocation is None:
+            await context.send_activity(response)
+            return
+        scope, request, details, user = invocation
+        scope.record_output_messages([response])
+        with OutputScope.start(
+            request, TelemetryResponse(messages=[response]), details, user
+        ) as output_scope:
+            output_scope.record_attributes(activity_attributes(context))
+            await context.send_activity(response)
 
     # -- handler registration -----------------------------------------------
 
@@ -235,7 +268,7 @@ class CopilotStudioAgentHost:
                     return
                 tenant_id, agent_id = result
 
-                with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
+                with self._invocation(context, tenant_id, agent_id) as invocation:
                     user_message = context.activity.text or ""
                     if not user_message.strip():
                         await context.send_activity(
@@ -266,7 +299,7 @@ class CopilotStudioAgentHost:
                             self.auth_handler_name,
                             context,
                         )
-                        await context.send_activity(response)
+                        await self._send_output(context, response, invocation)
                     finally:
                         typing_task.cancel()
                         try:
@@ -276,9 +309,7 @@ class CopilotStudioAgentHost:
 
             except Exception as exc:
                 logger.exception("Error handling message")
-                await context.send_activity(
-                    f"Sorry, I encountered an error: {exc}"
-                )
+                await context.send_activity(f"Sorry, I encountered an error: {exc}")
 
         # --- Agent notifications (email, Teams, etc.) ---
         @self.agent_notification.on_agent_notification(
@@ -290,6 +321,13 @@ class CopilotStudioAgentHost:
             state: TurnState,
             notification_activity: AgentNotificationActivity,
         ) -> None:
+            if (
+                notification_activity.notification_type
+                == NotificationTypes.EMAIL_NOTIFICATION
+                and environ.get("ENABLE_EMAIL_RESPONSES", "true").lower() != "true"
+            ):
+                logger.info("Email notification skipped: email responses disabled")
+                return
             try:
                 result = await self._validate_agent_and_setup_context(context)
                 if result is None:
@@ -359,6 +397,14 @@ class CopilotStudioAgentHost:
                 scopes=["5a807f24-c9de-44ee-a3a7-329e88a00ffc/.default"],
             )
 
+        if (
+            self.auth_handler_name
+            or environ.get("ENVIRONMENT", "").lower() == "production"
+        ):
+            raise RuntimeError(
+                "Authenticated hosting requires CLIENT_ID, TENANT_ID and CLIENT_SECRET"
+            )
+
         if environ.get("BEARER_TOKEN"):
             logger.info("Anonymous dev mode")
         else:
@@ -367,7 +413,9 @@ class CopilotStudioAgentHost:
 
     # -- HTTP server --------------------------------------------------------
 
-    def start_server(self, auth_configuration: AgentAuthConfiguration | None = None) -> None:
+    def start_server(
+        self, auth_configuration: AgentAuthConfiguration | None = None
+    ) -> None:
         async def entry_point(req: Request) -> Response:
             return await start_agent_process(
                 req, req.app["agent_app"], req.app["adapter"]
@@ -440,12 +488,6 @@ class CopilotStudioAgentHost:
                 port = 3978
         else:
             port = 3978
-            # Simple port availability check (only for local dev)
-            if not is_production:
-                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-                    s.settimeout(0.5)
-                    if s.connect_ex(("127.0.0.1", port)) == 0:
-                        port += 1
 
         print("=" * 80)
         print("Copilot Studio Sample Agent (Python)")
@@ -471,19 +513,15 @@ def main() -> None:
     # Configure observability from .env
     # ENABLE_OBSERVABILITY=true/false controls whether tracing is set up.
     if environ.get("ENABLE_OBSERVABILITY", "true").lower() == "true":
-        # Use the Microsoft OpenTelemetry Distro with AgenticTokenCache.
-        # The token resolver is sync (called from the exporter thread);
-        # the cache is refreshed async in each message handler turn.
+        # A365 Observability — best-effort instrumentation (verify against official sample)
         use_microsoft_opentelemetry(
             enable_a365=True,
             enable_azure_monitor=False,
-            a365_token_resolver=_sync_token_resolver,
+            a365_enable_observability_exporter=True,
+            a365_use_s2s_endpoint=True,
+            a365_token_resolver=OBS_TOKENS.resolve,
         )
-        logger.info(
-            "Observability configured via Microsoft OpenTelemetry Distro "
-            "(enable_a365=True, token_resolver=AgenticTokenCache, a365_exporter=%s)",
-            environ.get("ENABLE_A365_OBSERVABILITY_EXPORTER", "false"),
-        )
+        logger.info("Observability configured with app-only S2S export")
     else:
         logger.info("Observability disabled (ENABLE_OBSERVABILITY=false)")
 
