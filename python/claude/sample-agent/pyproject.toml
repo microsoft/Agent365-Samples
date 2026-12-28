@@ -13,11 +13,10 @@ dependencies = [
     "microsoft-agents-activity>=0.7.0",
     
     # Agent 365 packages (using stable versions from PyPI)
-    "microsoft-agents-a365-observability-core>=0.1.0",
-    "microsoft-agents-a365-observability-hosting>=0.1.0",
-    "microsoft-agents-a365-notifications>=0.1.0",
-    "microsoft-agents-a365-tooling>=0.1.0",
-    "microsoft-agents-a365-runtime>=0.1.0",
+    "microsoft-opentelemetry[hosting]==1.6.0",
+    "microsoft-agents-a365-notifications==3.0.0",
+    "microsoft-agents-a365-tooling==3.0.0",
+    "microsoft-agents-a365-runtime==3.0.0",
     
     # Core dependencies
     "python-dotenv",
@@ -26,16 +25,8 @@ dependencies = [
     
     # Additional utilities
     "typing-extensions>=4.0.0",
-    "wrapt>=1.15.0",
 ]
 requires-python = ">=3.11"
-
-# Package index configuration
-# PyPI is the default/primary source, local packages are fallback
-[[tool.uv.index]]
-name = "pypi"
-url = "https://pypi.org/simple"
-default = true
 
 [build-system]
 requires = ["hatchling"]
@@ -43,11 +34,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["."]
-
-# Allow pre-release versions for Microsoft Agent 365 SDK packages
-# This ensures we always get the latest features and fixes
-[tool.uv]
-prerelease = "allow"
 
 [dependency-groups]
 dev = [

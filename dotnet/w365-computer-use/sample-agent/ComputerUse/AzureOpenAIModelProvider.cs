@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using System.Text;
+using W365ComputerUseSample.Telemetry;
 
 namespace W365ComputerUseSample.ComputerUse;
 
@@ -22,43 +23,31 @@ public class AzureOpenAIModelProvider : ICuaModelProvider
     {
         _httpClient = httpClientFactory.CreateClient("WebClient");
         _logger = logger;
-        var endpoint = configuration["AIServices:AzureOpenAI:Endpoint"]
-            ?? throw new InvalidOperationException("AIServices:AzureOpenAI:Endpoint is required.");
         _apiKey = configuration["AIServices:AzureOpenAI:ApiKey"]
             ?? throw new InvalidOperationException("AIServices:AzureOpenAI:ApiKey is required.");
-        var apiVersion = configuration["AIServices:AzureOpenAI:ApiVersion"] ?? "2025-04-01-preview";
 
-        // DeploymentName = deployment-based URL; ModelName = model-based URL (model sent in body)
-        var deploymentName = configuration["AIServices:AzureOpenAI:DeploymentName"];
-        ModelName = configuration["AIServices:AzureOpenAI:ModelName"]
-            ?? deploymentName
-            ?? "computer-use-preview";
-
-        if (!string.IsNullOrEmpty(deploymentName))
-        {
-            _url = $"{endpoint.TrimEnd('/')}/openai/deployments/{deploymentName}/responses?api-version={apiVersion}";
-        }
-        else
-        {
-            // Model-based endpoint — model name goes in the request body, not the URL
-            _url = $"{endpoint.TrimEnd('/')}/openai/responses?api-version={apiVersion}";
-        }
+        var options = AzureOpenAIModelProviderOptions.FromConfiguration(configuration);
+        ModelName = options.ModelName;
+        _url = options.Url;
     }
 
     public async Task<string> SendAsync(string requestBody, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Azure OpenAI request URL: {Url}", _url);
-        using var req = new HttpRequestMessage(HttpMethod.Post, _url);
-        req.Headers.Add("api-key", _apiKey);
-        req.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
-
-        var resp = await _httpClient.SendAsync(req, cancellationToken);
-        if (!resp.IsSuccessStatusCode)
+        return await InferenceTelemetry.InvokeAsync(requestBody, ModelName, "azure.openai", async () =>
         {
-            var err = await resp.Content.ReadAsStringAsync(cancellationToken);
-            throw new HttpRequestException($"Azure OpenAI returned {resp.StatusCode}: {err}");
-        }
+            using var req = new HttpRequestMessage(HttpMethod.Post, _url);
+            req.Headers.Add("api-key", _apiKey);
+            req.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
 
-        return await resp.Content.ReadAsStringAsync(cancellationToken);
+            using var resp = await _httpClient.SendAsync(req, cancellationToken);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var err = await resp.Content.ReadAsStringAsync(cancellationToken);
+                throw new HttpRequestException($"Azure OpenAI returned {resp.StatusCode}: {err}");
+            }
+
+            return await resp.Content.ReadAsStringAsync(cancellationToken);
+        }).ConfigureAwait(false);
     }
 }

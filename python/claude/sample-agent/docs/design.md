@@ -127,8 +127,8 @@ dependencies = [
     "anthropic>=0.30.0",
     "microsoft-agents-hosting-aiohttp>=0.0.1",
     "microsoft-agents-hosting-core>=0.0.1",
-    "microsoft_agents_a365_observability_core>=0.0.1",
-    "microsoft_agents_a365_tooling_core>=0.0.1",
+    "microsoft-opentelemetry[hosting]==1.6.0",
+    "microsoft-agents-a365-tooling==3.0.0",
     "python-dotenv>=1.0.0",
 ]
 ```

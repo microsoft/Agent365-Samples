@@ -3,41 +3,38 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using W365ComputerUseSample.Telemetry;
 
 namespace W365ComputerUseSample.ComputerUse;
 
 internal sealed class W365McpSessionClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly ConditionalWeakTable<AIFunction, object> TelemetryOwnedTools = new();
+    private static readonly object TelemetryOwnedToolMarker = new();
 
     private readonly IMcpClient mcpClient;
+
+    internal const string ToolCallIdArgumentName = "__agent365_tool_call_id";
 
     public W365McpSessionClient(IMcpClient mcpClient)
     {
         this.mcpClient = mcpClient ?? throw new ArgumentNullException(nameof(mcpClient));
     }
 
-    public async Task<W365McpToolListResult> StartSessionAndListToolsAsync(CancellationToken cancellationToken)
-    {
-        var startResult = await this.mcpClient.CallToolAsync(
-            ComputerUseOrchestrator.W365StartSessionToolName,
-            new Dictionary<string, object?>(),
-            cancellationToken: cancellationToken);
-        var startResultJson = JsonSerializer.Serialize(startResult, JsonOptions);
+    public IList<AITool> CreateLifecycleTools(string? conversationId = null, string? channelId = null) =>
+        CreateTools(new ListToolsResult { Tools = [] }, string.Empty, conversationId, channelId);
 
-        if (!TryExtractStringProperty(startResultJson, "sessionId", out var sessionId))
-        {
-            throw new InvalidOperationException("W365 StartSession did not return a sessionId.");
-        }
-
-        return await ListToolsAsync(sessionId, cancellationToken);
-    }
-
-    public async Task<W365McpToolListResult> ListToolsAsync(string sessionId, CancellationToken cancellationToken)
+    public async Task<W365McpToolListResult> ListToolsAsync(
+        string sessionId,
+        CancellationToken cancellationToken,
+        string? conversationId = null,
+        string? channelId = null)
     {
         if (string.IsNullOrWhiteSpace(sessionId))
         {
@@ -60,11 +57,36 @@ internal sealed class W365McpSessionClient
         var response = await this.mcpClient.SendRequestAsync(request, cancellationToken);
         var toolsResult = response.Result?.Deserialize<ListToolsResult>(JsonOptions)
             ?? throw new InvalidOperationException("W365 tools/list response did not contain a result.");
-        var tools = CreateTools(toolsResult, sessionId);
+        var error = toolsResult.Tools.FirstOrDefault(tool => string.Equals(tool.Name, "Error", StringComparison.OrdinalIgnoreCase));
+        if (error != null)
+        {
+            var message = error.Description ?? "W365 tool discovery failed without error details.";
+            if (W365SessionState.IsPendingLoginMessage(message)) throw new W365HumanLoginRequiredException();
+            if (W365SessionState.IsEndedMessage(message)) throw new W365SessionEndedException(message);
+            throw new InvalidOperationException(message);
+        }
+        var tools = CreateTools(toolsResult, sessionId, conversationId, channelId);
         return new W365McpToolListResult(sessionId, tools, this.mcpClient);
     }
 
-    private IList<AITool> CreateTools(ListToolsResult toolsResult, string sessionId)
+    internal static bool OwnsTelemetry(AITool tool) =>
+        tool is AIFunction function && TelemetryOwnedTools.TryGetValue(function, out _);
+
+    internal static void AttachToolCallId(IDictionary<string, object?> arguments, string? toolCallId)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+
+        if (!string.IsNullOrWhiteSpace(toolCallId))
+        {
+            arguments[ToolCallIdArgumentName] = toolCallId;
+        }
+    }
+
+    private IList<AITool> CreateTools(
+        ListToolsResult toolsResult,
+        string sessionId,
+        string? conversationId,
+        string? channelId)
     {
         var tools = new List<AITool>();
         foreach (var tool in toolsResult.Tools)
@@ -74,153 +96,172 @@ internal sealed class W365McpSessionClient
                 continue;
             }
 
-            tools.Add(CreateTool(tool.Name, tool.Description ?? string.Empty, sessionId, includeSessionId: true));
+            tools.Add(CreateTool(
+                tool.Name,
+                tool.Description ?? string.Empty,
+                sessionId,
+                includeSessionId: !string.Equals(tool.Name, ComputerUseOrchestrator.W365StartSessionToolName, StringComparison.OrdinalIgnoreCase),
+                conversationId,
+                channelId,
+                tool.InputSchema));
         }
 
-        AddLifecycleToolIfMissing(tools, ComputerUseOrchestrator.W365StartSessionToolName, "Starts a W365 Computer Use session.", sessionId, includeSessionId: false);
-        AddLifecycleToolIfMissing(tools, ComputerUseOrchestrator.W365GetSessionDetailsToolName, "Returns details for the current W365 Computer Use session.", sessionId, includeSessionId: true);
-        AddLifecycleToolIfMissing(tools, ComputerUseOrchestrator.W365EndSessionToolName, "Ends the current W365 Computer Use session.", sessionId, includeSessionId: true);
+        AddLifecycleToolIfMissing(
+            tools,
+            ComputerUseOrchestrator.W365StartSessionToolName,
+            "Starts a W365 Computer Use session.",
+            sessionId,
+            includeSessionId: false,
+            conversationId,
+            channelId);
+        AddLifecycleToolIfMissing(
+            tools,
+            ComputerUseOrchestrator.W365GetSessionDetailsToolName,
+            "Returns details for the current W365 Computer Use session.",
+            sessionId,
+            includeSessionId: true,
+            conversationId,
+            channelId);
+        AddLifecycleToolIfMissing(
+            tools,
+            ComputerUseOrchestrator.W365EndSessionToolName,
+            "Ends the current W365 Computer Use session.",
+            sessionId,
+            includeSessionId: true,
+            conversationId,
+            channelId);
 
         return tools;
     }
 
-    private AIFunction CreateTool(string name, string description, string sessionId, bool includeSessionId)
+    private AIFunction CreateTool(
+        string name,
+        string description,
+        string sessionId,
+        bool includeSessionId,
+        string? conversationId,
+        string? channelId,
+        JsonElement? inputSchema = null)
     {
-        return AIFunctionFactory.Create(
+        var preserveExplicitSessionId =
+            string.Equals(name, ComputerUseOrchestrator.W365EndSessionToolName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, ComputerUseOrchestrator.W365GetSessionDetailsToolName, StringComparison.OrdinalIgnoreCase);
+        var tool = AIFunctionFactory.Create(
             async (AIFunctionArguments arguments, CancellationToken cancellationToken) =>
             {
                 var callArguments = arguments.ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
-                if (includeSessionId && !callArguments.ContainsKey("sessionId"))
+                var toolCallId = ExtractToolCallId(callArguments);
+                if (includeSessionId && !string.IsNullOrEmpty(sessionId)
+                    && (!preserveExplicitSessionId || !callArguments.ContainsKey("sessionId")))
                 {
                     callArguments["sessionId"] = sessionId;
                 }
 
-                var result = await this.mcpClient.CallToolAsync(name, callArguments, cancellationToken: cancellationToken);
-                return JsonSerializer.Serialize(result, JsonOptions);
+                return await ToolTelemetry.InvokeAsync(
+                    toolName: name,
+                    arguments: callArguments,
+                    toolCallId: toolCallId,
+                    toolServerName: "w365",
+                    endpoint: null,
+                    conversationId: conversationId,
+                    channelId: channelId,
+                    invokeAsync: () => this.CallToolRawAsync(name, callArguments, cancellationToken))
+                    .ConfigureAwait(false);
             },
             name,
             description);
+        if (inputSchema is { } schema)
+        {
+            tool = new SchemaPreservingFunction(tool, schema);
+        }
+        TelemetryOwnedTools.Add(tool, TelemetryOwnedToolMarker);
+        return tool;
     }
 
-    private void AddLifecycleToolIfMissing(List<AITool> tools, string name, string description, string sessionId, bool includeSessionId)
+    private sealed class SchemaPreservingFunction(AIFunction innerFunction, JsonElement inputSchema)
+        : DelegatingAIFunction(innerFunction)
+    {
+        public override JsonElement JsonSchema { get; } = inputSchema.Clone();
+    }
+
+    private void AddLifecycleToolIfMissing(
+        List<AITool> tools,
+        string name,
+        string description,
+        string sessionId,
+        bool includeSessionId,
+        string? conversationId,
+        string? channelId)
     {
         if (tools.OfType<AIFunction>().Any(tool => string.Equals(tool.Name, name, StringComparison.OrdinalIgnoreCase)))
         {
             return;
         }
 
-        tools.Add(CreateTool(name, description, sessionId, includeSessionId));
+        tools.Add(CreateTool(name, description, sessionId, includeSessionId, conversationId, channelId));
     }
 
-    private static bool TryExtractStringProperty(string? response, string propertyName, out string value)
-    {
-        value = string.Empty;
-        if (string.IsNullOrWhiteSpace(response))
-        {
-            return false;
-        }
+    private Task<string> CallToolRawAsync(
+        string name,
+        IReadOnlyDictionary<string, object?> arguments,
+        CancellationToken cancellationToken) =>
+        CallToolRawAsync(this.mcpClient, name, arguments, cancellationToken);
 
+    internal static async Task<string> CallToolRawAsync(
+        IMcpClient client,
+        string name,
+        IReadOnlyDictionary<string, object?> arguments,
+        CancellationToken cancellationToken)
+    {
+        // Keep additive fields such as structuredContent that the pinned SDK's typed result drops.
         try
         {
-            using var doc = JsonDocument.Parse(response);
-            return TryExtractStringProperty(doc.RootElement, propertyName, out value);
+            var response = await client.SendRequestAsync(new JsonRpcRequest
+            {
+                Id = new RequestId($"tools-call-{Guid.NewGuid():N}"),
+                Method = RequestMethods.ToolsCall,
+                Params = new JsonObject
+                {
+                    ["name"] = name,
+                    ["arguments"] = JsonSerializer.SerializeToNode(arguments, JsonOptions),
+                },
+            }, cancellationToken).ConfigureAwait(false);
+            return response.Result?.ToJsonString()
+                ?? throw new InvalidOperationException($"W365 {name} did not return a result.");
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is not OperationCanceledException
+            && !ComputerUseOrchestrator.IsUnauthorizedMcpTransportFailure(ex)
+            && W365SessionState.IsPendingLoginMessage(ex.Message))
         {
-            return false;
+            throw new W365HumanLoginRequiredException();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException
+            && !ComputerUseOrchestrator.IsUnauthorizedMcpTransportFailure(ex)
+            && W365SessionState.IsEndedMessage(ex.Message))
+        {
+            throw new W365SessionEndedException(ex.Message);
         }
     }
 
-    private static bool TryExtractStringProperty(JsonElement element, string propertyName, out string value)
+    private static string? ExtractToolCallId(IDictionary<string, object?> arguments)
     {
-        value = string.Empty;
-        if (element.ValueKind == JsonValueKind.Object)
+        if (!arguments.TryGetValue(ToolCallIdArgumentName, out var value))
         {
-            if (TryGetProperty(element, propertyName, out var property)
-                && property.ValueKind == JsonValueKind.String)
-            {
-                value = property.GetString() ?? string.Empty;
-                return !string.IsNullOrEmpty(value);
-            }
-
-            if (TryGetProperty(element, "content", out var content)
-                && content.ValueKind == JsonValueKind.Array)
-            {
-                var stringTextBlocks = content.EnumerateArray()
-                    .Where(b => TryGetProperty(b, "text", out var t) && t.ValueKind == JsonValueKind.String);
-                foreach (var block in stringTextBlocks)
-                {
-                    TryGetProperty(block, "text", out var text);
-                    var nestedText = text.GetString();
-                    if (TryExtractStringProperty(nestedText, propertyName, out value))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            var objectHit = element.EnumerateObject()
-                .Select(candidate => TryExtractStringPropertyTuple(candidate.Value, propertyName))
-                .FirstOrDefault(r => r.found);
-            if (objectHit.found)
-            {
-                value = objectHit.value;
-                return true;
-            }
-        }
-        else if (element.ValueKind == JsonValueKind.Array)
-        {
-            var arrayHit = element.EnumerateArray()
-                .Select(item => TryExtractStringPropertyTuple(item, propertyName))
-                .FirstOrDefault(r => r.found);
-            if (arrayHit.found)
-            {
-                value = arrayHit.value;
-                return true;
-            }
-        }
-        else if (element.ValueKind == JsonValueKind.String)
-        {
-            var text = element.GetString();
-            if (!string.IsNullOrWhiteSpace(text))
-            {
-                try
-                {
-                    using var nested = JsonDocument.Parse(text);
-                    return TryExtractStringProperty(nested.RootElement, propertyName, out value);
-                }
-                catch (JsonException)
-                {
-                    return false;
-                }
-            }
+            return null;
         }
 
-        return false;
-    }
-
-    private static (bool found, string value) TryExtractStringPropertyTuple(JsonElement element, string propertyName)
-    {
-        return TryExtractStringProperty(element, propertyName, out var value)
-            ? (true, value)
-            : (false, string.Empty);
-    }
-
-    private static bool TryGetProperty(JsonElement element, string propertyName, out JsonElement property)
-    {
-        if (element.ValueKind == JsonValueKind.Object)
+        arguments.Remove(ToolCallIdArgumentName);
+        if (value is null)
         {
-            var match = element.EnumerateObject()
-                .FirstOrDefault(candidate => string.Equals(candidate.Name, propertyName, StringComparison.OrdinalIgnoreCase));
-            if (match.Value.ValueKind != JsonValueKind.Undefined)
-            {
-                property = match.Value;
-                return true;
-            }
+            return null;
         }
 
-        property = default;
-        return false;
+        return value switch
+        {
+            string callId => callId,
+            JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+            _ => value.ToString(),
+        };
     }
 }
 

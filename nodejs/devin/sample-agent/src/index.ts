@@ -1,7 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { ObservabilityManager } from "@microsoft/agents-a365-observability";
+import "./otel";
+import { shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
 import {
   AuthConfiguration,
   authorizeJWT,
@@ -27,7 +28,7 @@ app.post("/api/messages", async (req: Request, res: Response) => {
 });
 
 const port = process.env.PORT || 3978;
-const server = app
+const listener = app
   .listen(port, () => {
     console.log(
       `\nServer listening to port ${port} for appId ${authConfig.clientId} debug ${process.env.DEBUG}`
@@ -39,30 +40,14 @@ const server = app
   })
   .on("close", async () => {
     console.log("Server is shutting down...");
+    try {
+      await shutdownMicrosoftOpenTelemetry();
+      process.exit(0);
+    } catch (error) {
+      console.error('Telemetry shutdown failed:', error);
+      process.exit(1);
+    }
   });
 
-process
-  .on("SIGINT", async () => {
-    console.log("\n🛑 Shutting down agent...");
-    try {
-      server.close();
-      await ObservabilityManager.shutdown();
-      console.log("🔭 Observability SDK shut down gracefully");
-      process.exit(0);
-    } catch (err) {
-      console.error("Error during shutdown:", err);
-      process.exit(1);
-    }
-  })
-  .on("SIGTERM", async () => {
-    console.log("\n🛑 Shutting down agent...");
-    try {
-      server.close();
-      await ObservabilityManager.shutdown();
-      console.log("🔭 Observability SDK shut down gracefully");
-      process.exit(0);
-    } catch (err) {
-      console.error("Error during shutdown:", err);
-      process.exit(1);
-    }
-  });
+process.once('SIGINT', () => listener.close());
+process.once('SIGTERM', () => listener.close());

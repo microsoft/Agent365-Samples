@@ -43,8 +43,9 @@ from mcp_observable_tools import MCPToolExecutor, create_observable_mcp_tools
 from notification_handler import handle_notification
 
 # Observability Components
-from microsoft_agents_a365.observability.core import (
+from microsoft.opentelemetry.a365.core import (
     InvokeAgentScope,
+    InvokeAgentScopeDetails,
     InferenceScope,
     InferenceCallDetails,
     InferenceOperationType,
@@ -54,9 +55,7 @@ from microsoft_agents_a365.observability.core import (
 from turn_context_utils import (
     extract_turn_context_details,
     create_agent_details,
-    create_invoke_agent_details,
     create_caller_details,
-    create_tenant_details,
     create_request,
     build_baggage_builder,
 )
@@ -66,7 +65,7 @@ from constants import DEFAULT_AGENT_ID
 # These are used by MCP tool wrappers to access the current request's context
 # without risk of concurrent request interference
 _current_agent_details: contextvars.ContextVar = contextvars.ContextVar('agent_details', default=None)
-_current_tenant_details: contextvars.ContextVar = contextvars.ContextVar('tenant_details', default=None)
+_current_request: contextvars.ContextVar = contextvars.ContextVar('request', default=None)
 
 
 class CrewAIAgent(AgentInterface):
@@ -140,7 +139,7 @@ class CrewAIAgent(AgentInterface):
             mcp_tools=self.mcp_tools,
             tool_executor=self.mcp_tool_executor,
             get_agent_details=lambda: _current_agent_details.get(),
-            get_tenant_details=lambda: _current_tenant_details.get(),
+            get_request=lambda: _current_request.get(),
         )
 
     # =========================================================================
@@ -175,13 +174,11 @@ class CrewAIAgent(AgentInterface):
                 # Create observability details
                 agent_details = create_agent_details(ctx_details, "AI agent powered by CrewAI framework")
                 caller_details = create_caller_details(ctx_details)
-                tenant_details = create_tenant_details(ctx_details)
                 request = create_request(ctx_details, message)
-                invoke_details = create_invoke_agent_details(ctx_details, "AI agent powered by CrewAI framework")
 
                 with InvokeAgentScope.start(
-                    invoke_agent_details=invoke_details,
-                    tenant_details=tenant_details,
+                    scope_details=InvokeAgentScopeDetails(),
+                    agent_details=agent_details,
                     request=request,
                     caller_details=caller_details,
                 ) as invoke_scope:
@@ -194,7 +191,7 @@ class CrewAIAgent(AgentInterface):
                     # Store context for observable MCP tool wrappers using context variables
                     # This is thread/async-safe for concurrent request handling
                     agent_details_token = _current_agent_details.set(agent_details)
-                    tenant_details_token = _current_tenant_details.set(tenant_details)
+                    request_token = _current_request.set(request)
 
                     try:
                         # Create observable MCP tool wrappers
@@ -206,7 +203,7 @@ class CrewAIAgent(AgentInterface):
 
                         # Run CrewAI with InferenceScope
                         full_response = await self._run_crew_with_inference_scope(
-                            message, observable_mcp_tools, agent_details, tenant_details, request, display_name
+                            message, observable_mcp_tools, agent_details, request, display_name
                         )
 
                         if hasattr(invoke_scope, 'record_output_messages'):
@@ -214,7 +211,7 @@ class CrewAIAgent(AgentInterface):
                     finally:
                         # Reset context variables to previous values
                         _current_agent_details.reset(agent_details_token)
-                        _current_tenant_details.reset(tenant_details_token)
+                        _current_request.reset(request_token)
 
                 logger.info("✅ Observability scopes closed successfully")
                 return full_response
@@ -225,7 +222,7 @@ class CrewAIAgent(AgentInterface):
             return f"Sorry, I encountered an error: {str(e)}"
 
     async def _run_crew_with_inference_scope(
-        self, message: str, observable_mcp_tools: list, agent_details, tenant_details, request, user_name: str = "unknown"
+        self, message: str, observable_mcp_tools: list, agent_details, request, user_name: str = "unknown"
     ) -> str:
         """Run CrewAI with InferenceScope for LLM call tracking."""
         inference_details = InferenceCallDetails(
@@ -237,7 +234,6 @@ class CrewAIAgent(AgentInterface):
         with InferenceScope.start(
             details=inference_details,
             agent_details=agent_details,
-            tenant_details=tenant_details,
             request=request,
         ) as inference_scope:
             from crew_agent.agent_runner import run_crew

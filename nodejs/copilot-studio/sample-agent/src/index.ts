@@ -1,10 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-// It is important to load environment variables before importing other modules
-import { configDotenv } from 'dotenv';
-
-configDotenv();
+import './otel';
+import { shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
 
 import { AuthConfiguration, authorizeJWT, CloudAdapter, loadAuthConfigFromEnv, Request } from '@microsoft/agents-hosting';
 import express, { Response, Express } from 'express'
@@ -33,7 +31,7 @@ server.post('/api/messages', (req: Request, res: Response) => {
 
 const port = process.env.PORT ? parseInt(process.env.PORT) : 3978;
 const host = isProduction ? '0.0.0.0' : '127.0.0.1';
-server.listen(port, host, async () => {
+const listener = server.listen(port, host, async () => {
   console.log(`\nCopilot Studio Agent listening on http://${host}:${port}`);
   console.log(`AppId: ${authConfig.clientId || 'not configured'}`);
   console.log(`Debug: ${process.env.DEBUG || 'disabled'}`);
@@ -42,5 +40,14 @@ server.listen(port, host, async () => {
   process.exit(1);
 }).on('close', async () => {
   console.log('Server closed');
-  process.exit(0);
+  try {
+    await shutdownMicrosoftOpenTelemetry();
+    process.exit(0);
+  } catch (error) {
+    console.error('Telemetry shutdown failed:', error);
+    process.exit(1);
+  }
 });
+
+process.once('SIGINT', () => listener.close());
+process.once('SIGTERM', () => listener.close());
