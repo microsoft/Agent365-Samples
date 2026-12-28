@@ -1,0 +1,11 @@
+microsoft-agents-hosting-aiohttp
+microsoft-agents-hosting-core
+microsoft-agents-authentication-msal
+microsoft-agents-activity
+microsoft-agents-copilotstudio-client
+microsoft-agents-a365-notifications==3.0.0
+microsoft-agents-a365-runtime==3.0.0
+microsoft-opentelemetry>=1.6.1,<2
+msal>=1.34,<2
+python-dotenv
+aiohttp

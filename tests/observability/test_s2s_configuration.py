@@ -24,6 +24,7 @@ PYTHON_CONFIGS = (
     "python/agent-framework/sample-agent/host_agent_server.py",
     "python/autonomous/github-trending/main.py",
     "python/claude/sample-agent/observability_config.py",
+    "python/copilot-studio/sample-agent/main.py",
     "python/crewai/sample_agent/host_agent_server.py",
     "python/crewai/sample_agent/start_with_generic_host.py",
     "python/google-adk/sample-agent/main.py",
@@ -81,6 +82,7 @@ def test_python_s2s_is_literal_and_preserves_resolver(path):
         "self": SimpleNamespace(token_resolver=resolver),
         "token_resolver": resolver,
         "_resolve_observability_token": resolver,
+        "OBS_TOKENS": SimpleNamespace(resolve=resolver),
         "os": os,
     }
     assert eval(compile(ast.Expression(keywords["a365_token_resolver"]), path, "eval"), namespace) is resolver
