@@ -68,6 +68,11 @@ class McpToolRegistrationService:
             context: Turn context for the current operation.
             auth_token: Optional pre-configured authentication token.
         """
+        # Clear servers from any previous call first, so a failed token exchange
+        # can never leave servers (and their Authorization headers) from an earlier turn.
+        self._connected_servers = {}
+        self._allowed_tool_names = []
+
         # --- Authenticate ------------------------------------------------
         if auth_token is None or auth_token.strip() == "":
             scopes = get_mcp_platform_authentication_scope()
@@ -111,9 +116,6 @@ class McpToolRegistrationService:
         }
 
         # --- Register each server in Claude format ----------------------
-        self._connected_servers = {}
-        self._allowed_tool_names = []
-
         for config in server_configs:
             server_name = config.mcp_server_name or config.mcp_server_unique_name
             server_url = config.url
