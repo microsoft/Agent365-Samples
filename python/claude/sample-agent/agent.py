@@ -15,11 +15,14 @@ Features:
 - Comprehensive error handling and cleanup
 """
 
+import asyncio
+import contextlib
 import logging
 import os
 import re
 import uuid
 import json
+from collections import OrderedDict
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -41,6 +44,7 @@ from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
     ClaudeSDKClient,
+    ResultMessage,
     TextBlock,
     ThinkingBlock,
     ToolUseBlock,
@@ -173,12 +177,81 @@ Guidelines:
             max_thinking_tokens=1024,
             allowed_tools=["WebSearch", "Read", "Write", "WebFetch"],
             permission_mode="acceptEdits",
-            continue_conversation=True
         )
+
+        # Claude session id for each (tenant, conversation, user), so each turn resumes only
+        # its own conversation history. Bounded so the map can't grow without limit.
+        self._claude_sessions: OrderedDict[tuple[str, str, str], str] = OrderedDict()
+        # One lock per session key with its number of users, removed when no turn needs it.
+        self._session_locks: dict[tuple[str, str, str], list] = {}
 
         logger.info(f"✅ Claude Agent configured with model: {model}")
 
     # </ClientCreation>
+
+    # =========================================================================
+    # CONVERSATION SESSIONS
+    # =========================================================================
+    # <ConversationSessions>
+
+    MAX_TRACKED_SESSIONS = 1000
+
+    @staticmethod
+    def _get_session_key(ctx_details) -> tuple[str, str, str] | None:
+        """
+        Key a Claude session by tenant, conversation and user.
+
+        Including the user means people who share a conversation (for example a group chat)
+        never resume each other's history, which can include tool results fetched with
+        their token. Returns None if the conversation or user is unknown.
+        """
+        user_id = ctx_details.caller_aad_object_id or ctx_details.caller_id
+        if not ctx_details.conversation_id or not user_id:
+            return None
+        return (ctx_details.tenant_id, ctx_details.conversation_id, user_id)
+
+    def _get_session_to_resume(self, session_key: tuple[str, str, str] | None) -> str | None:
+        """Return the Claude session id to resume for this key, or None to start a new session."""
+        if session_key is None:
+            return None
+        return self._claude_sessions.get(session_key)
+
+    def _remember_session(self, session_key: tuple[str, str, str] | None, session_id: str | None) -> None:
+        """Record the Claude session id for this key so the next turn can resume it."""
+        if session_key is None or not session_id:
+            return
+        self._claude_sessions[session_key] = session_id
+        self._claude_sessions.move_to_end(session_key)
+        while len(self._claude_sessions) > self.MAX_TRACKED_SESSIONS:
+            self._claude_sessions.popitem(last=False)
+
+    def _forget_session(self, session_key: tuple[str, str, str] | None) -> None:
+        """Drop the Claude session id for this key so the next turn starts a new session."""
+        if session_key is not None:
+            self._claude_sessions.pop(session_key, None)
+
+    @contextlib.asynccontextmanager
+    async def _session_turn(self, session_key: tuple[str, str, str] | None):
+        """
+        Run one turn at a time for each session key; turns for different keys still run concurrently.
+
+        Without this, overlapping turns for the same conversation and user would each start or
+        resume the session independently, and one turn's history would be lost.
+        """
+        if session_key is None:
+            yield
+            return
+        entry = self._session_locks.setdefault(session_key, [asyncio.Lock(), 0])
+        entry[1] += 1
+        try:
+            async with entry[0]:
+                yield
+        finally:
+            entry[1] -= 1
+            if entry[1] == 0:
+                del self._session_locks[session_key]
+
+    # </ConversationSessions>
 
     # =========================================================================
     # MCP TOOLING INTEGRATION
@@ -262,6 +335,25 @@ Guidelines:
         # Extract context details using shared utility (similar to CrewAI pattern)
         ctx_details = extract_turn_context_details(context)
 
+        # Resume only this user's session for this conversation. Never use continue_conversation:
+        # it resumes the most recent session in the working directory, whoever it belongs to.
+        session_key = self._get_session_key(ctx_details)
+        async with self._session_turn(session_key):
+            return await self._process_turn(
+                message, auth, context, auth_handler_name, ctx_details, session_key
+            )
+
+    async def _process_turn(
+        self,
+        message: str,
+        auth: Authorization,
+        context: TurnContext,
+        auth_handler_name: str | None,
+        ctx_details,
+        session_key: tuple[str, str, str] | None,
+    ) -> str:
+        """Process one turn; the caller holds this session key's lock."""
+
         # Log the user identity from activity.from_property — set by the A365 platform on every message.
         logger.info(
             "Turn received from user — DisplayName: '%s', UserId: '%s', AadObjectId: '%s'",
@@ -271,6 +363,8 @@ Guidelines:
         )
         display_name = ctx_details.caller_name or "unknown"
         personalized_system_prompt = self.system_prompt.replace("{user_name}", display_name)
+
+        resume_session_id = self._get_session_to_resume(session_key)
 
         try:
             logger.info(f"📨 Processing message: {message[:100]}...")
@@ -339,7 +433,7 @@ Guidelines:
                                 allowed_tools=all_allowed_tools,
                                 mcp_servers=mcp_servers,  # Pass MCP servers so Claude knows about tools
                                 permission_mode=self.claude_options.permission_mode,
-                                continue_conversation=self.claude_options.continue_conversation,
+                                resume=resume_session_id,
                             )
                         else:
                             client_options = ClaudeAgentOptions(
@@ -348,7 +442,7 @@ Guidelines:
                                 max_thinking_tokens=self.claude_options.max_thinking_tokens,
                                 allowed_tools=all_allowed_tools,
                                 permission_mode=self.claude_options.permission_mode,
-                                continue_conversation=self.claude_options.continue_conversation,
+                                resume=resume_session_id,
                             )
                         
                         # Create a new client for this conversation with MCP servers
@@ -362,6 +456,7 @@ Guidelines:
                             
                             # Track active tool scopes for recording results
                             active_tool_scopes: dict = {}
+                            result_message: ResultMessage | None = None
                             
                             # Claude SDK handles MCP tool execution automatically
                             # when mcp_servers is configured. We just process the response.
@@ -457,6 +552,14 @@ Guidelines:
                                                     tool_scope.__exit__(None, None, None)
                                                     logger.info(f"📊 ExecuteToolScope closed for: {tool_info['name']}")
 
+                                elif isinstance(msg, ResultMessage):
+                                    result_message = msg
+
+                            # Remember this conversation's Claude session so the next turn resumes it.
+                            # If the turn errored, keep the previous mapping rather than a failed session.
+                            if result_message is not None and not result_message.is_error:
+                                self._remember_session(session_key, result_message.session_id)
+
                             # Clean up any remaining open tool scopes (shouldn't happen normally)
                             for tool_id, tool_info in active_tool_scopes.items():
                                 tool_scope = tool_info.get("scope")
@@ -511,6 +614,10 @@ Guidelines:
         except Exception as e:
             logger.error(f"Error processing message: {e}")
             logger.exception("Full error details:")
+
+            # Start a new session next turn in case the stored one can no longer be resumed.
+            if resume_session_id:
+                self._forget_session(session_key)
             
             # Note: Scopes are automatically closed by 'with' context managers on exception
             # The exception info is passed to __exit__ automatically

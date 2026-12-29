@@ -138,8 +138,10 @@ def _create_client(self):
         allowed_tools=["WebSearch", "Read", "Write", "WebFetch"],
         # Auto-accept edits for smoother operation
         permission_mode="acceptEdits",
-        continue_conversation=True
     )
+
+    # Claude session id for each (tenant, conversation, user)
+    self._claude_sessions = OrderedDict()
 
     logger.info(f"✅ Claude Agent configured with model: {model}")
 ```
@@ -151,7 +153,8 @@ def _create_client(self):
 - `max_thinking_tokens`: Tokens allocated for extended thinking (1024)
 - `allowed_tools`: Built-in tools available to the agent
 - `permission_mode`: Auto-accept file edits for smoother operation
-- `continue_conversation`: Maintain conversation context across turns
+
+**Conversation continuity**: Each turn builds its own `ClaudeAgentOptions` with `resume=<session id>`, where the session id is the one Claude returned (in `ResultMessage.session_id`) on the previous turn for the same tenant, conversation and user. The first turn of a conversation, or a turn without a conversation or user id, starts a new session. The sample doesn't use `continue_conversation=True`, because that resumes the most recent Claude session in the working directory, which may belong to another conversation or user. Turns for the same tenant, conversation and user run one at a time (turns for different keys still run concurrently), so overlapping messages can't start or resume the session independently. The session map is kept in memory, so history restarts when the agent restarts.
 
 **Available Tools**:
 - **WebSearch**: Search the internet for information
