@@ -15,6 +15,8 @@ Features:
 - Comprehensive error handling and cleanup
 """
 
+import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -180,6 +182,8 @@ Guidelines:
         # Claude session id for each (tenant, conversation, user), so each turn resumes only
         # its own conversation history. Bounded so the map can't grow without limit.
         self._claude_sessions: OrderedDict[tuple[str, str, str], str] = OrderedDict()
+        # One lock per session key with its number of users, removed when no turn needs it.
+        self._session_locks: dict[tuple[str, str, str], list] = {}
 
         logger.info(f"✅ Claude Agent configured with model: {model}")
 
@@ -225,6 +229,27 @@ Guidelines:
         """Drop the Claude session id for this key so the next turn starts a new session."""
         if session_key is not None:
             self._claude_sessions.pop(session_key, None)
+
+    @contextlib.asynccontextmanager
+    async def _session_turn(self, session_key: tuple[str, str, str] | None):
+        """
+        Run one turn at a time for each session key; turns for different keys still run concurrently.
+
+        Without this, overlapping turns for the same conversation and user would each start or
+        resume the session independently, and one turn's history would be lost.
+        """
+        if session_key is None:
+            yield
+            return
+        entry = self._session_locks.setdefault(session_key, [asyncio.Lock(), 0])
+        entry[1] += 1
+        try:
+            async with entry[0]:
+                yield
+        finally:
+            entry[1] -= 1
+            if entry[1] == 0:
+                del self._session_locks[session_key]
 
     # </ConversationSessions>
 
@@ -310,6 +335,25 @@ Guidelines:
         # Extract context details using shared utility (similar to CrewAI pattern)
         ctx_details = extract_turn_context_details(context)
 
+        # Resume only this user's session for this conversation. Never use continue_conversation:
+        # it resumes the most recent session in the working directory, whoever it belongs to.
+        session_key = self._get_session_key(ctx_details)
+        async with self._session_turn(session_key):
+            return await self._process_turn(
+                message, auth, context, auth_handler_name, ctx_details, session_key
+            )
+
+    async def _process_turn(
+        self,
+        message: str,
+        auth: Authorization,
+        context: TurnContext,
+        auth_handler_name: str | None,
+        ctx_details,
+        session_key: tuple[str, str, str] | None,
+    ) -> str:
+        """Process one turn; the caller holds this session key's lock."""
+
         # Log the user identity from activity.from_property — set by the A365 platform on every message.
         logger.info(
             "Turn received from user — DisplayName: '%s', UserId: '%s', AadObjectId: '%s'",
@@ -320,9 +364,6 @@ Guidelines:
         display_name = ctx_details.caller_name or "unknown"
         personalized_system_prompt = self.system_prompt.replace("{user_name}", display_name)
 
-        # Resume only this user's session for this conversation. Never use continue_conversation:
-        # it resumes the most recent session in the working directory, whoever it belongs to.
-        session_key = self._get_session_key(ctx_details)
         resume_session_id = self._get_session_to_resume(session_key)
 
         try:

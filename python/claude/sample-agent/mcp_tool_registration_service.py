@@ -116,22 +116,30 @@ class McpToolRegistrationService:
         }
 
         # --- Register each server in Claude format ----------------------
+        # Build the registrations locally and assign them in one step after the last await,
+        # so overlapping calls on a shared service can't merge their servers or headers.
+        connected_servers: Dict[str, McpHttpServerConfig] = {}
+        allowed_tool_names: List[str] = []
+
         for config in server_configs:
             server_name = config.mcp_server_name or config.mcp_server_unique_name
             server_url = config.url
 
-            self._connected_servers[server_name] = {
+            connected_servers[server_name] = {
                 "type": "http",
                 "url": server_url,
                 "headers": dict(headers),
             }
 
             # Allow all tools from this server via wildcard pattern
-            self._allowed_tool_names.append(f"mcp__{server_name}__*")
+            allowed_tool_names.append(f"mcp__{server_name}__*")
 
             self._logger.info(
                 "Registered MCP server '%s' at %s", server_name, server_url
             )
+
+        self._connected_servers = connected_servers
+        self._allowed_tool_names = allowed_tool_names
 
     # ------------------------------------------------------------------
     # Claude SDK accessors
