@@ -99,13 +99,15 @@ Configuration for bearer token and auth handler settings.
    │
 5. OpenAIAgentWithMCP.process_user_message()
    │
-   ├── 6. turn_agent(...)
+   ├── 6. turn_agent(...)  # per-turn service and agent clone for this caller
    │       ├── Bearer token path (development)
    │       ├── Auth handler path (production)
    │       └── No auth fallback (bare LLM)
    │
-   └── 7. Runner.run(agent, input=message)
-           └── Return final_output
+   ├── 7. Runner.run(agent, input=message)
+   │       └── Return final_output
+   │
+   └── 8. turn_agent exit: cleanup_all_servers()  # close this turn's MCP connections
 ```
 
 ## Tool Integration

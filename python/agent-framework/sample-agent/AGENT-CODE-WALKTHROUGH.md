@@ -162,7 +162,7 @@ workload permissions remain independent.
 
 ## Step 6: MCP Server Setup
 
-Create a registration service for this turn. Run the returned agent before closing its connections; never reuse authenticated tools across callers.
+Create a registration service for this turn. Run the returned agent before closing its connections; never reuse authenticated tools across callers. If MCP setup fails, the turn fails, unless `ENVIRONMENT=Development` and `SKIP_TOOLING_ON_ERRORS=true`, in which case the turn continues without MCP tools (same as the OpenAI sample).
 
 ```python
 @asynccontextmanager
@@ -187,6 +187,8 @@ async def turn_agent(self, auth, auth_handler_name, context, instructions):
                 auth_token=token,
             )
         except Exception:
+            if not self.should_skip_tooling_on_errors():
+                raise
             logger.warning("MCP setup failed; using an agent without tools", exc_info=True)
             agent = RawAgent(client=self.chat_client, instructions=instructions)
         yield agent
@@ -209,12 +211,10 @@ async def process_user_message(
         getattr(from_prop, "id", None) or "(unknown)",
         getattr(from_prop, "aad_object_id", None) or "(none)",
     )
-    display_name = getattr(from_prop, "name", None) or "unknown"
-    # Inject display name into the agent prompt (personalized per turn)
-    personalized_prompt = AgentFrameworkAgent.AGENT_PROMPT.replace("{user_name}", display_name)
 
     try:
-        async with self.turn_agent(auth, auth_handler_name, context, personalized_prompt) as agent:
+        # The prompt is personalized with this turn's user name
+        async with self.turn_agent(auth, auth_handler_name, context, self._get_instructions(context)) as agent:
             result = await agent.run(message)
         return self._extract_result(result) or "I couldn't process your request at this time."
     except Exception as e:
@@ -224,11 +224,11 @@ async def process_user_message(
 
 ## Step 8: Notification Handling
 
-Email, Word comments and generic notifications also use `turn_agent(...)`. All model calls for a notification run on the agent authorized for that turn. See `handle_agent_notification_activity` in [`agent.py`](agent.py).
+Email, Word comments and generic notifications also use `turn_agent(...)` with `self._get_instructions(context)`, so the prompt names the sender. All model calls for a notification run on the agent authorized for that turn. See `handle_agent_notification_activity` in [`agent.py`](agent.py).
 
 ## Step 9: Cleanup
 
-MCP registration and cleanup are paired in the turn’s `finally` block.
+MCP registration and cleanup are paired in `turn_agent`'s `finally` block.
 
 ## Step 8: Cleanup and Resource Management
 
@@ -330,10 +330,7 @@ async def custom_capability(self, params: Dict[str, Any]) -> Any:
 ```
 
 ### 2. **Custom MCP Servers**
-Add new MCP servers through the tool registration service:
-```python
-await self.tool_service.add_custom_mcp_server(server_config)
-```
+MCP servers aren't added in code. `turn_agent` connects the servers configured for the agent on every turn: in development, the ones listed in `ToolingManifest.json` in this folder (add servers with `a365 develop add-mcp-servers`), and in production, the ones configured for the agent in Agent 365. No code change is needed when you add a server.
 
 ### 3. **Additional Endpoints**
 Add new HTTP endpoints in the server:

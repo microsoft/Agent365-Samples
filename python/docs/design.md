@@ -83,25 +83,25 @@ class OpenAIAgentWithMCP(AgentInterface):
         else:
             self.openai_client = AsyncOpenAI(api_key=self.openai_api_key)
 
-        # Create agent with model and instructions
+        # Base agent without MCP servers. Each turn adds MCP servers for its own caller.
         self.agent = Agent(
             name="MCP Agent",
             model=self.model,
             instructions="...",
-            mcp_servers=self.mcp_servers,
         )
 
     async def initialize(self) -> None:
-        """Initialize the agent and MCP server connections"""
-        self._initialize_services()
+        """MCP connections are established when a turn provides its auth context."""
 
     async def process_user_message(
         self, message: str, auth: Authorization,
         auth_handler_name: str, context: TurnContext
     ) -> str:
         """Process user message using the OpenAI Agents SDK"""
-        await self.setup_mcp_servers(auth, auth_handler_name, context)
-        result = await Runner.run(starting_agent=self.agent, input=message)
+        # MCP servers carry this caller's token, so turn_agent creates them for this turn
+        # and closes them when the block exits
+        async with self.turn_agent(auth, auth_handler_name, context) as agent:
+            result = await Runner.run(starting_agent=agent, input=message)
         return str(result.final_output)
 
     async def cleanup(self) -> None:
@@ -309,11 +309,10 @@ All I/O operations use async/await:
 
 ```python
 async def process_user_message(self, message: str, ...) -> str:
-    # Async MCP setup
-    await self.setup_mcp_servers(auth, auth_handler_name, context)
-
-    # Async LLM invocation
-    result = await Runner.run(starting_agent=self.agent, input=message)
+    # Async per-turn MCP setup; connections close when the block exits
+    async with self.turn_agent(auth, auth_handler_name, context) as agent:
+        # Async LLM invocation
+        result = await Runner.run(starting_agent=agent, input=message)
 
     return str(result.final_output)
 ```
@@ -329,12 +328,12 @@ def should_skip_tooling_on_errors() -> bool:
     return environment.lower() == "development" and skip_tooling == "true"
 
 try:
-    await self.setup_mcp_servers(...)
+    agent = await service.add_tool_servers_to_agent(...)
 except Exception as e:
-    if self.should_skip_tooling_on_errors():
-        logger.warning(f"Falling back to bare LLM mode: {e}")
-    else:
+    if not self.should_skip_tooling_on_errors():
         raise
+    # Continue without MCP tools, never with another turn's agent
+    logger.warning(f"Falling back to bare LLM mode: {e}")
 ```
 
 ## Running the Agent
