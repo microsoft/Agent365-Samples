@@ -75,8 +75,10 @@ async handleAgentMessageActivity(turnContext: TurnContext, state: TurnState): Pr
   }
 
   try {
-    const client: Client = await getClient();
-    const response = await client.invokeAgentWithScope(userMessage);
+    const response = await withTurnClient(
+      this.authorization, A365Agent.authHandlerName, turnContext,
+      client => client.invokeInferenceScope(userMessage), turnContext.activity.from?.name,
+    );
     await turnContext.sendActivity(response);
   } catch (error) {
     console.error('LLM query error:', error);
@@ -88,8 +90,8 @@ async handleAgentMessageActivity(turnContext: TurnContext, state: TurnState): Pr
 
 **Process Flow**:
 1. **Input Validation**: Checks for non-empty user message
-2. **Client Creation**: Gets a LangChain client with MCP tools
-3. **Message Processing**: Passes user input to agent with observability scope
+2. **Client Creation**: Registers MCP tools for this turn
+3. **Message Processing**: Runs inference and closes this turn's MCP sessions before sending the reply
 4. **Response**: Returns AI-generated response with telemetry tracking
 5. **Error Handling**: Provides user-friendly error messages
 
@@ -116,7 +118,6 @@ async handleAgentNotificationActivity(context: TurnContext, state: TurnState, ag
 
 #### A. Imports and Setup
 ```typescript
-import { ClientConfig } from '@langchain/mcp-adapters';
 import { McpToolRegistrationService } from '@microsoft/agents-a365-tooling-extensions-langchain';
 
 import {
@@ -133,47 +134,11 @@ const toolService = new McpToolRegistrationService();
 - **MCP Integration**: Initializes service for MCP tool servers
 - **A365 Extensions**: Uses Microsoft 365 tooling extensions for LangChain
 
-#### B. Client Factory Function
-```typescript
-export async function getClient(authorization: any, turnContext: TurnContext): Promise<Client> {
-  // Get Mcp Tools
-  let tools: DynamicStructuredTool[] = [];
+#### B. Turn-scoped MCP sessions
 
-  try {
-    const mcpClientConfig = {} as ClientConfig;
-    tools = await toolService.addMcpToolServers(
-      mcpClientConfig,
-      '',
-      authorization,
-      turnContext,
-      process.env.BEARER_TOKEN || "",
-    );
-  } catch (error) {
-    console.error('Error adding MCP tool servers:', error);
-  }
+[`withTurnClient`](src/client.ts) calls `addToolServersToAgent` with the current authorization, handler name, turn context, and optional development bearer token. It passes the **returned agent** to the callback, then awaits `closeToolServers` on that same agent in `finally`, even if inference fails. A registration failure is logged and the callback runs with the personalized agent without MCP tools.
 
-  // Create the model
-  const model = new ChatOpenAI({
-    model: "gpt-4o-mini",
-  });
-
-  // Create the agent
-  const agent = createAgent({
-    model: model,
-    tools: tools,
-    name: 'LangChain Agent',
-    includeAgentName: 'inline'
-  });
-
-  return new LangChainClient(agent);
-}
-```
-
-**LangChain Integration**:
-- **MCP Tools**: Loads tools from MCP tool servers dynamically
-- **Auth**: Uses `BEARER_TOKEN` for authentication
-- **OpenAI Model**: Configured for GPT-4o-mini
-- **Error Handling**: Gracefully handles tool loading failures
+The [email handler](src/agent.ts) retrieves the message and drafts its reply inside one callback. Closing after the first inference would invalidate its tools before the second call. Concurrent turns register and close their own agents independently.
 
 **Authentication Options**:
 
@@ -197,102 +162,14 @@ agentic_altBlueprintConnectionName=service_connection
 agentic_scopes=ea9ffc3e-8a23-4a7d-836d-234d7c7565c1/.default
 ```
 
-#### B. LangChainClient Wrapper
-```typescript
-class LangChainClient implements Client {
-  private agent: any;
+#### C. LangChain client
 
-  constructor(agent: any) {
-    this.agent = agent;
-  }
-
-  async invokeAgent(userMessage: string): Promise<string> {
-    const result = await this.agent.invoke({
-      messages: [
-        {
-          role: "user",
-          content: userMessage,
-        },
-      ],
-    });
-
-    let agentMessage = '';
-
-    // Extract the content from the LangChain response
-    if (result.messages && result.messages.length > 0) {
-      const lastMessage = result.messages[result.messages.length - 1];
-      agentMessage = lastMessage.content || "No content in response";
-    }
-
-    // Fallback if result is already a string
-    if (typeof result === 'string') {
-      agentMessage = result;
-    }
-
-    if (!agentMessage) {
-      return "Sorry, I couldn't get a response from the agent :(";
-    }
-
-    return agentMessage;
-  }
-
-  async invokeInferenceScope(prompt: string) {
-    const inferenceDetails: InferenceDetails = {
-      operationName: InferenceOperationType.CHAT,
-      model: "gpt-4o-mini",
-    };
-
-    const agentDetails: AgentDetails = {
-      agentId: this.turnContext?.activity.recipient?.agenticAppId
-        || process.env.AGENT365_OBS_AGENT_ID!,
-      agentName: 'TypeScript Compliance Agent',
-      tenantId: this.turnContext?.activity.recipient?.tenantId
-        || process.env.AGENT365_OBS_TENANT_ID,
-    };
-
-    const request = {
-      conversationId: this.turnContext?.activity.conversation?.id,
-    };
-
-    let response = '';
-    const scope = InferenceScope.start(request, inferenceDetails, agentDetails);
-    try {
-      await scope.withActiveSpanAsync(async () => {
-      response = await this.invokeAgent(prompt);
-      // Record the inference response with token usage
-      scope.recordOutputMessages([response]);
-      scope.recordInputMessages([prompt]);
-      scope.recordInputTokens(45);
-      scope.recordOutputTokens(78);
-      scope.recordFinishReasons(['stop']);
-      });      
-    } catch (error) {
-      scope.recordError(error as Error);
-      throw error;
-    } finally {
-      scope.dispose();
-    }
-    return response;
-  }
-}
-```
-
-**Response Processing**:
-- **Message Extraction**: Parses LangChain's message format
-- **Content Handling**: Extracts text content from response structure
-- **Fallback Logic**: Handles various response formats gracefully
-- **Error Reporting**: Provides meaningful error messages
-
-**Observability Integration**:
-- **Inference Scoping**: Wraps agent invocations with observability tracking
-- **Token Tracking**: Records input/output tokens for monitoring
-- **Agent Details**: Captures agent ID, name, and conversation context
-- **Tenant Context**: Associates operations with tenant for multi-tenancy support
+[`LangChainClient`](src/client.ts) invokes the registered agent and returns its final message. Its middleware creates an inference span for each model call and a separate span for each tool call when the turn has a valid agent and tenant identity. It records token counts from model usage metadata when available. Message and tool payloads are excluded by default.
 
 **Client Interface**:
 ```typescript
 export interface Client {
-  invokeAgentWithScope(prompt: string): Promise<string>;
+  invokeInferenceScope(prompt: string, channelName?: string): Promise<string>;
 }
 ```
 
@@ -351,13 +228,7 @@ this.onAgentNotification("*", async (context, state, agentNotificationActivity) 
 
 ### 3. Observability Pattern
 
-**Scope-Based Tracking**:
-```typescript
-const scope = InferenceScope.start(request, inferenceDetails, agentDetails);
-// ... perform inference ...
-scope?.recordOutputMessages([response]);
-scope?.recordInputMessages([prompt]);
-```
+The [turn handler](src/agent.ts) opens one `invoke_agent` scope around the model and tool calls. Email retrieval and reply share that scope and use the Outlook channel. See [Observability export](README.md#observability-export) for export and sensitive-data capture settings.
 
 **Benefits**:
 - Comprehensive telemetry capture
@@ -367,22 +238,17 @@ scope?.recordInputMessages([prompt]);
 
 ## 🔍 Current Limitations
 
-### 1. Static Token Recording
-- Token counts are currently hardcoded in observability tracking
-- Should be replaced with actual token usage from LangChain responses
+### 1. Notification Handling
+- Email notifications retrieve the message and draft a reply. Other notification types receive an acknowledgment.
 
-### 2. Basic Notification Handling
-- Notification handler provides acknowledgment only
-- Custom business logic needs to be implemented
-
-### 3. Environment Configuration
+### 2. Environment Configuration
 - Requires proper setup of environment variables for MCP and authentication
 - Multiple authentication modes need careful configuration
 
 ## 🛠️ Extension Points
 
 ### 1. Adding Custom Tools
-To add additional tools to the agent, extend the MCP configuration in `ToolingManifest.json` or programmatically add tools to the array in `client.ts`.
+For additional MCP servers, update `ToolingManifest.json`. For local tools, pass them to `createAgent` before registration. Do not copy the SDK-returned MCP tools into another array or retain them past the turn.
 
 ### 2. Enhanced Observability
 The observability scope can be extended with additional metrics:

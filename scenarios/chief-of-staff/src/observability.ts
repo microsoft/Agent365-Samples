@@ -13,28 +13,23 @@
 // with the blueprint id land in a second identity group and are dropped by the
 // exporter ("N spans skipped"), so export succeeds while Activity stays empty.
 
-import type { Authorization, TurnContext } from '@microsoft/agents-hosting';
+import type { TurnContext } from '@microsoft/agents-hosting';
 import { randomUUID } from 'node:crypto';
 import {
   BaggageBuilder,
+  BaggageBuilderUtils,
   ExecuteToolScope,
   InvokeAgentScope,
   type AgentDetails,
   type CallerDetails,
   type Channel,
-  type Request,
+  type A365Request,
   type ToolCallDetails,
+  type TurnContextLike,
   type UserDetails,
-} from '@microsoft/agents-a365-observability';
-import {
-  AgenticTokenCacheInstance,
-  BaggageBuilderUtils,
-} from '@microsoft/agents-a365-observability-hosting';
+} from '@microsoft/opentelemetry';
 
 import { resolveAadToUpn, type PeopleToolOptions } from './graph/peopleTools';
-
-// Observability API resource. Same across every A365 tenant.
-const OBSERVABILITY_SCOPE = 'api://9b975845-388f-4429-889e-eab1ef63949c/.default';
 
 interface AgenticRecipient {
   id?: string;
@@ -110,7 +105,7 @@ export function buildAgentDetails(context: TurnContext): AgentDetails | undefine
 export function buildRequest(
   context: TurnContext,
   overrides: { conversationId?: string; sessionId?: string } = {}
-): Request {
+): A365Request {
   const activity = context?.activity as any;
   const channelId: string = activity?.channelId ?? 'msteams';
   const channel: Channel = { id: channelId, name: channelId };
@@ -159,45 +154,6 @@ export async function buildUserDetails(
 }
 
 /**
- * Warm the exporter's token cache for this turn.
- *
- * The exporter partitions spans by (agentId, tenantId), and blueprint-tagged
- * spans and instance-tagged spans land in different groups — so both identities
- * need a cached token or one group exports unauthenticated.
- */
-export async function ensureObservabilityToken(
-  context: TurnContext,
-  authorization: Authorization
-): Promise<void> {
-  const tenantId = getTenantId(context);
-  if (!tenantId) return;
-
-  const identities = Array.from(
-    new Set(
-      [getAgentId(context), getAgentBlueprintId(context)].filter(
-        (id): id is string => !!id
-      )
-    )
-  );
-
-  for (const agentId of identities) {
-    try {
-      await AgenticTokenCacheInstance.RefreshObservabilityToken(
-        agentId,
-        tenantId,
-        context,
-        authorization,
-        [OBSERVABILITY_SCOPE]
-      );
-    } catch (err) {
-      console.warn(
-        `[observability] token refresh failed for agentId=${agentId.slice(0, 8)}… — spans for this turn may be dropped: ${(err as Error)?.message ?? err}`
-      );
-    }
-  }
-}
-
-/**
  * Wrap proactive / scheduled work so it carries the same tenant+agent baggage
  * the hosting middleware applies to inbound `/api/messages` turns. Without
  * this, spans from continueConversation and cron paths have no identity and
@@ -207,12 +163,11 @@ export async function ensureObservabilityToken(
  */
 export async function runWithObservabilityContext<T>(
   context: TurnContext,
-  authorization: Authorization,
   work: () => Promise<T>,
   scopeOptions?: AgentRunScopeOptions
 ): Promise<T> {
-  await ensureObservabilityToken(context, authorization);
-  const scope = BaggageBuilderUtils.fromTurnContext(new BaggageBuilder(), context).build();
+  // The distro accepts missing tenant IDs at runtime; hosting types its getter as optional.
+  const scope = BaggageBuilderUtils.fromTurnContext(new BaggageBuilder(), context as TurnContextLike).build();
   try {
     return await scope.run(() =>
       scopeOptions ? runWithInvokeAgentScope(context, scopeOptions, work) : work()

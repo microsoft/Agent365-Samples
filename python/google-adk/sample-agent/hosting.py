@@ -78,7 +78,6 @@ class MyAgent(AgentApplication):
                     connection_manager= connection_manager
                 ),
             ),
-            connection_manager= connection_manager,
             authorization= Authorization(
                 storage,
                 connection_manager,
@@ -186,6 +185,11 @@ class MyAgent(AgentApplication):
             notification_type = notification_activity.notification_type
             logger.info(f"Received agent notification of type: {notification_type}")
 
+            # Lifecycle notifications (onboarding, etc.) don't support replies — just log and return.
+            if notification_type == NotificationTypes.AGENT_LIFECYCLE:
+                logger.info("Agent lifecycle event received — no reply needed.")
+                return
+
             # Handle Email Notifications
             if notification_type == NotificationTypes.EMAIL_NOTIFICATION:
                 await self.email_notification_handler(context, notification_activity)
@@ -218,11 +222,8 @@ class MyAgent(AgentApplication):
 
             response = await self.agent.invoke_agent_with_scope(message, self.auth, self.auth_handler_name, context)
 
-        response_activity = Activity(type=ActivityTypes.message, text=response)
-        if not response_activity.entities:
-            response_activity.entities = []
-
-        response_activity.entities.append(EmailResponse.create_email_response_activity(response))
+        response_activity = EmailResponse.create_email_response_activity(response)
+        response_activity.text = response
         await context.send_activity(response_activity)
 
     async def word_comment_notification_handler(self, context: TurnContext, notification_activity: AgentNotificationActivity):

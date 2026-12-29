@@ -14,9 +14,9 @@ import {
   AgentDetails,
   CallerDetails,
   InvokeAgentScopeDetails,
-  Request,
+  A365Request,
   UserDetails,
-} from "@microsoft/agents-a365-observability";
+} from "@microsoft/opentelemetry";
 import { PerplexityClient } from "./perplexityClient";
 
 const SYSTEM_PROMPT_TEMPLATE = `You are a helpful assistant. Keep answers concise. The user's name is {userName}.
@@ -39,7 +39,7 @@ const SYSTEM_PROMPT_TEMPLATE = `You are a helpful assistant. Keep answers concis
 async function queryModel(
   userInput: string,
   agentDetails: AgentDetails,
-  request: Request,
+  request: A365Request,
   userDetails: UserDetails,
   client: PerplexityClient,
   systemPrompt: string,
@@ -195,7 +195,7 @@ app.onActivity(ActivityTypes.Message, async (context) => {
     tenantId: activity.from?.tenantId || tenantId,
   };
   const callerDetails: CallerDetails = { userDetails };
-  const request: Request = {
+  const request: A365Request = {
     content: userMessage,
     sessionId,
     conversationId,
@@ -229,7 +229,7 @@ app.onActivity(ActivityTypes.Message, async (context) => {
         console.log("\n" + "=".repeat(60));
         console.log("📨 User:", userName);
         console.log("💬 Message:", userMessage);
-        if (isAgenticRequest) console.log("🤖 Agentic Request");
+        if (isAgenticRequest) console.log("🤖 Agentic A365Request");
         console.log("=".repeat(60));
 
         // Record input messages for observability

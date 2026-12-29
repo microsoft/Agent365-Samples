@@ -24,7 +24,6 @@ import {
 import { getClient } from './client';
 import { isUserInTeam, resolveUpnToAad } from './graph/peopleTools';
 import {
-  ensureObservabilityToken,
   runWithInvokeAgentScope,
   runWithObservabilityContext,
   type AgentRunScopeOptions,
@@ -92,10 +91,6 @@ export class CosAgent extends AgentApplication<TurnState> {
     console.log(`[agent] CosAgent initialized (agentic auth)`);
   }
 
-  private async ensureObservabilityToken(context: TurnContext): Promise<void> {
-    await ensureObservabilityToken(context, this.authorization as any);
-  }
-
   private scopeOptions(context: TurnContext, input?: string): AgentRunScopeOptions {
     return {
       input,
@@ -133,7 +128,6 @@ export class CosAgent extends AgentApplication<TurnState> {
     state: TurnState,
     activity: AgentNotificationActivity
   ): Promise<void> {
-    await this.ensureObservabilityToken(context);
     switch (activity.notificationType) {
       case NotificationType.EmailNotification:
         // Every email is treated as a normal user message. Scheduled stages
@@ -247,7 +241,6 @@ export class CosAgent extends AgentApplication<TurnState> {
     context: TurnContext,
     _state: TurnState
   ): Promise<void> {
-    await this.ensureObservabilityToken(context);
     // Cache the conversation reference on the first inbound turn so the
     // scheduler can reconstitute a valid TurnContext for cron/poll-driven work.
     cacheConversationReference(context.activity);
@@ -322,7 +315,6 @@ export class CosAgent extends AgentApplication<TurnState> {
                 // identity has to be re-established here or spans are dropped.
                 await runWithObservabilityContext(
                   proactiveCtx,
-                  authorization,
                   async () => {
                     const client = await getClient(
                       authorization,
@@ -420,7 +412,6 @@ export class CosAgent extends AgentApplication<TurnState> {
   }
 
   private async handleInvoke(context: TurnContext, _state: TurnState): Promise<void> {
-    await this.ensureObservabilityToken(context);
     const invokeName = (context.activity as any).name as string | undefined;
     const from = context.activity.from;
     const value = (context.activity as any).value;
@@ -491,7 +482,6 @@ export class CosAgent extends AgentApplication<TurnState> {
             // identity has to be re-established here or spans are dropped.
             await runWithObservabilityContext(
               proactiveCtx,
-              authorization,
               async () => {
                 const client = await getClient(
                   authorization,
@@ -537,7 +527,6 @@ export class CosAgent extends AgentApplication<TurnState> {
   }
 
   private async handleInstallationUpdate(context: TurnContext): Promise<void> {
-    await this.ensureObservabilityToken(context);
     const action = context.activity.action;
     const from = context.activity.from;
     console.log(

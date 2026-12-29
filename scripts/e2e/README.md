@@ -9,6 +9,7 @@ This folder contains PowerShell scripts used by the GitHub Actions E2E workflow 
 | [Acquire-BearerToken.ps1](Acquire-BearerToken.ps1) | Acquires a bearer token using ROPC flow for MCP authentication |
 | [Generate-EnvConfig.ps1](Generate-EnvConfig.ps1) | Generates `.env` configuration files for Python/Node.js agents |
 | [Generate-AppSettings.ps1](Generate-AppSettings.ps1) | Updates `appsettings.json` for .NET agents |
+| [Get-SDKVersions.ps1](Get-SDKVersions.ps1) | Reports installed SDK packages and rejects pre-v3, prerelease, or retired Agent 365 packages in the dependency tree. |
 | [Start-Agent.ps1](Start-Agent.ps1) | Starts an agent and waits for health check |
 | [Stop-AgentProcess.ps1](Stop-AgentProcess.ps1) | Stops agent processes and cleans up ports |
 | [Capture-AgentLogs.ps1](Capture-AgentLogs.ps1) | Captures agent logs with secrets redacted |

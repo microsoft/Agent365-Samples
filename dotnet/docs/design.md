@@ -4,6 +4,8 @@
 
 This document describes the design patterns and conventions for .NET sample agents in the Agent365-Samples repository. All .NET samples follow ASP.NET Core patterns and leverage the Microsoft.Extensions ecosystem for dependency injection, configuration, and logging.
 
+The Agent Framework, Semantic Kernel, and Windows 365 Computer Use samples target `net10.0` and reference Agent 365 SDK 3.0.0. The Microsoft 365 Agents hosting SDK and `Microsoft.OpenTelemetry` distro use independent versions. The autonomous GitHub Trending sample uses the distro without an Agent 365 SDK package.
+
 ## Supported Orchestrators
 
 | Orchestrator | Description | Sample Location |

@@ -11,7 +11,7 @@ You will:
 ## 2. Prerequisites
 Before you begin, make sure you have:
 - **[Cursor IDE](https://cursor.com/)** installed and a Cursor account (free or pro).
-- **[Node.js 18+](https://nodejs.org/)** installed (for running the TypeScript project Cursor will generate). Verify with `node --version`.
+- A [Node.js](https://nodejs.org/) version supported by the sample's hosting and telemetry packages (see [runtime requirements](../README.md#runtime-requirements)). Verify with `node --version`.
 - **[Anthropic (Claude) API key](https://console.anthropic.com/)** - Sign up at console.anthropic.com and retrieve your API key.
 - An idea of the use case you want the agent to support—in this example, summarizing and replying to unread emails.
 
@@ -23,7 +23,7 @@ When crafting your prompt, reference these Microsoft Learn pages by URL. Cursor 
 - **Agent 365 Developer Overview**: https://learn.microsoft.com/microsoft-agent-365/developer/?tabs=nodejs
 - **Notifications**: https://learn.microsoft.com/microsoft-agent-365/developer/notification?tabs=nodejs  
 - **Tooling (MCP)**: https://learn.microsoft.com/microsoft-agent-365/developer/tooling?tabs=nodejs
-- **Observability**: https://learn.microsoft.com/microsoft-agent-365/developer/observability?tabs=nodejs
+- **Observability**: https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry
 - **Node.js + Claude Quickstart**: https://learn.microsoft.com/microsoft-agent-365/developer/quickstart-nodejs-claude
 
 ## 4. Prompting Cursor
@@ -34,14 +34,14 @@ Using these documentations:
 https://learn.microsoft.com/microsoft-agent-365/developer/?tabs=nodejs
 https://learn.microsoft.com/microsoft-agent-365/developer/notification?tabs=nodejs
 https://learn.microsoft.com/microsoft-agent-365/developer/tooling?tabs=nodejs
-https://learn.microsoft.com/microsoft-agent-365/developer/observability?tabs=nodejs
+https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry
 https://learn.microsoft.com/microsoft-agent-365/developer/quickstart-nodejs-claude
 
 Create a Microsoft Agent 365 agent in TypeScript with Claude as the orchestrator that can summarize unread emails and draft helpful email responses. The agent must:
 - Receive a user message
 - Forward it to Claude
 - Return Claude's response
-- Add basic inbound/outbound observability traces
+- Use Agent 365 SDK v3 for notifications and tooling, and the Microsoft OpenTelemetry distro for tracing
 - Integrate tooling support (specifically MailTools for email operations)
 Produce the code, config files, and README needed to run it with Node.js/TypeScript.
 ```

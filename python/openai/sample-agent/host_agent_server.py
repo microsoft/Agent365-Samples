@@ -45,7 +45,7 @@ from microsoft_agents_a365.notifications.agent_notification import (
     ChannelId,
 )
 from microsoft_agents_a365.notifications import EmailResponse
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
+from microsoft.opentelemetry.a365.core import BaggageBuilder
 
 # Configure logging
 ms_agents_logger = logging.getLogger("microsoft_agents")

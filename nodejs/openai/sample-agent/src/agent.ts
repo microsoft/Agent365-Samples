@@ -8,8 +8,7 @@ configDotenv();
 
 import { TurnState, AgentApplication, TurnContext, MemoryStorage } from '@microsoft/agents-hosting';
 import { Activity, ActivityTypes } from '@microsoft/agents-activity';
-import { BaggageBuilder } from '@microsoft/agents-a365-observability';
-import { BaggageBuilderUtils } from '@microsoft/agents-a365-observability-hosting';
+import { BaggageBuilder, BaggageBuilderUtils, type TurnContextLike } from '@microsoft/opentelemetry';
 
 // Notification Imports
 import '@microsoft/agents-a365-notifications';
@@ -97,7 +96,8 @@ export class MyAgent extends AgentApplication<TurnState> {
     // Populate baggage consistently from TurnContext using hosting utilities
     const baggageScope = BaggageBuilderUtils.fromTurnContext(
       new BaggageBuilder(),
-      turnContext
+      // The distro accepts missing tenant IDs at runtime; hosting types its getter as optional.
+      turnContext as TurnContextLike
     ).sessionDescription('Initial onboarding session')
       .agentId(turnContext.activity.recipient?.agenticAppId || process.env.AGENT365_OBS_AGENT_ID)
       .tenantId(turnContext.activity.recipient?.tenantId

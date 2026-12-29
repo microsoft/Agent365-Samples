@@ -36,15 +36,14 @@ This sample demonstrates:
 This sample uses the following Microsoft Agents and Agent 365 packages:
 
 - [@microsoft/agents-a365-notifications - npm](https://www.npmjs.com/package/@microsoft/agents-a365-notifications)
-- [@microsoft/agents-a365-observability - npm](https://www.npmjs.com/package/@microsoft/agents-a365-observability)
-- [@microsoft/agents-a365-runtime - npm](https://www.npmjs.com/package/@microsoft/agents-a365-runtime)
+- [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry)
 - [@microsoft/agents-activity - npm](https://www.npmjs.com/package/@microsoft/agents-activity)
 - [@microsoft/agents-copilotstudio-client - npm](https://www.npmjs.com/package/@microsoft/agents-copilotstudio-client)
 - [@microsoft/agents-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-hosting)
 
 ## Prerequisites
 
-- Node.js 18.x or higher
+- Node.js 22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+
 - Microsoft Agent 365 SDK
 - Access to **Microsoft Copilot Studio** (Frontier preview program)
 - A published Copilot Studio agent with Web channel enabled
@@ -127,7 +126,7 @@ const tokenResult = await authorization.exchangeToken(turnContext, authHandlerNa
 
 ## Configuration
 
-Copy `.env.example` to `.env` and configure:
+Copy `.env.template` to `.env` and configure:
 
 ```env
 # Option 1: Direct Connect URL (recommended)
@@ -152,16 +151,13 @@ connections__service_connection__settings__tenantId=<<TENANT_ID>>
 
 ### Observability export
 
-`src/index.ts` imports `src/otel.ts` first. This sample uses
-`@microsoft/agents-a365-observability@2.0.0`; with
-`Agent365ExporterOptions.useS2SEndpoint = true`, exports post to
-`/observabilityService/tenants/{tenant}/otlp/agents/{agent}/traces?api-version=1`.
-Leave `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` unset or false because the
-1.0.0 per-request mode still reads `runWithExportToken`, not the configured
-app-only resolver.
+The sample supports Agent 365 as its only remote telemetry destination. Its bootstrap ignores ambient OTLP and Application Insights endpoints and disables distro SDKStats. With export off, telemetry stays local.
 
-`@opentelemetry/core` is an explicit dependency because the 1.0.0 exporter imports it
-without declaring it; relying on incidental dependency hoisting can fail at startup.
+`src/index.ts` imports `src/otel.ts` first. This sample uses
+the [Microsoft OpenTelemetry distro](https://learn.microsoft.com/microsoft-agent-365/developer/microsoft-opentelemetry); with
+`a365.useS2SEndpoint: true`, exports post to
+`/observabilityService/tenants/{tenant}/otlp/agents/{agent}/traces?api-version=1`.
+Leave `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` unset. This sample rejects the retired per-request token mode; the distro always uses the dedicated app-only resolver. Batches are network-only; no telemetry is spooled to disk.
 
 When `ENABLE_A365_OBSERVABILITY_EXPORTER=true`, set `AGENT365_OBS_TENANT_ID`,
 `AGENT365_OBS_AGENT_ID`, `AGENT365_OBS_BLUEPRINT_CLIENT_ID`, and
@@ -193,7 +189,7 @@ hard-coded to `login.microsoftonline.com`. For AI Teammates, complete the
 
 2. **Configure environment**
    ```bash
-   cp .env.example .env
+   cp .env.template .env
    # Edit .env with your Copilot Studio and Agent 365 settings
    ```
 
@@ -334,7 +330,8 @@ for await (const activity of client.sendActivityStreaming(userActivity)) {
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-Samples/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
 - **Copilot Studio**: See [Copilot Studio documentation](https://learn.microsoft.com/microsoft-copilot-studio/)
 - **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 

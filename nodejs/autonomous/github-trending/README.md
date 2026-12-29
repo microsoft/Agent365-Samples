@@ -39,9 +39,9 @@ For comprehensive documentation, visit the [Microsoft Agent 365 Developer Docume
 
 ## Prerequisites
 
-- [Node.js 18](https://nodejs.org/) or higher
+- [Node.js 22](https://nodejs.org/) or later
 - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli)
-- [Agent 365 CLI](https://learn.microsoft.com/microsoft-agent-365/developer/agent-365-cli) (install: `dotnet tool install --global Microsoft.Agents.A365.DevTools.Cli --prerelease`)
+- [Agent 365 CLI](https://learn.microsoft.com/microsoft-agent-365/developer/agent-365-cli) (install: `dotnet tool install --global Microsoft.Agents.A365.DevTools.Cli`)
 - An Azure OpenAI resource with a deployed model (e.g., `gpt-4o`)
 - An Entra tenant with at minimum the **Agent ID Developer** role
 
@@ -210,8 +210,9 @@ For more details, see [Agent observability — Microsoft Learn](https://learn.mi
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-Samples/issues) section
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
 - **Documentation**: See the [Microsoft Agent 365 Developer Documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
-- **Security**: For security issues, please see [SECURITY.md](../../../../SECURITY.md)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing
 
@@ -236,4 +237,4 @@ Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 
-Licensed under the MIT License — see the [LICENSE](../../../../LICENSE.md) file for details.
+Licensed under the MIT License — see the [LICENSE](../../../LICENSE.md) file for details.

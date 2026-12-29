@@ -84,7 +84,9 @@ agent_details = AgentDetails(
     tenant_id=TENANT_ID or "local-dev",
 )
 
-A365_ENABLED = _has_a365_credentials()
+A365_ENABLED = _has_a365_credentials() and os.getenv(
+    "ENABLE_A365_OBSERVABILITY_EXPORTER", "false"
+).strip().lower() in ("true", "1", "yes", "on")
 
 # ── Microsoft OpenTelemetry Distro ───────────────────────────────────────────
 # Equivalent to .NET's builder.UseMicrosoftOpenTelemetry().
@@ -102,6 +104,8 @@ use_microsoft_opentelemetry(
     enable_a365=A365_ENABLED,
     enable_azure_monitor=False,
     a365_use_s2s_endpoint=True,
+    a365_exporter_disable_offline_storage=True,
+    instrumentation_options={"openai_agents": {"enabled": False}, "openai": {"enabled": False}},
     a365_token_resolver=_resolve_observability_token,
 )
 
@@ -153,7 +157,7 @@ async def start_background_tasks(app: web.Application) -> None:
         )
     else:
         logger.warning(
-            "Agent365 credentials not configured — skipping token service. "
+            "Agent 365 export disabled or credentials not configured — skipping token service. "
             "Run 'a365 setup all' to enable A365 observability export."
         )
 

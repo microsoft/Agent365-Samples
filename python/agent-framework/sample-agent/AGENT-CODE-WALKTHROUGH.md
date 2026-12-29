@@ -33,8 +33,8 @@ Each section follows this pattern:
 
 ```python
 # AgentFramework SDK
-from agent_framework.azure import AzureOpenAIChatClient
-from agent_framework import ChatAgent
+from agent_framework.openai import OpenAIChatClient
+from agent_framework import RawAgent
 from azure.identity import AzureCliCredential
 
 # Agent Interface
@@ -83,16 +83,6 @@ def __init__(self):
     self._create_chat_client()
 ```
 
-**What it does**: Sets up what every turn shares: the logger, authentication settings and the Azure OpenAI client. The agent itself, with its MCP tools, is created for each turn (see Step 4).
-
-**What happens**:
-1. **Gets Authentication**: Loads security settings from environment variables
-2. **Creates AI Client**: Makes a connection to Azure OpenAI's servers
-
-Observability is set up by the host (`host_agent_server.py`), not by the agent.
-
----
-
 ## Step 3: Chat Client Creation
 
 ```python
@@ -101,58 +91,30 @@ def _create_chat_client(self):
     endpoint = os.getenv("AZURE_OPENAI_ENDPOINT")
     deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT")
     api_version = os.getenv("AZURE_OPENAI_API_VERSION")
+    api_key = os.getenv("AZURE_OPENAI_API_KEY")
 
     if not endpoint:
         raise ValueError("AZURE_OPENAI_ENDPOINT environment variable is required")
     if not deployment:
         raise ValueError("AZURE_OPENAI_DEPLOYMENT environment variable is required")
     if not api_version:
-        raise ValueError("AZURE_OPENAI_API_VERSION environment variable is required")
+        raise ValueError(
+            "AZURE_OPENAI_API_VERSION environment variable is required"
+        )
 
-    self.chat_client = AzureOpenAIChatClient(
-        endpoint=endpoint,
-        credential=AzureCliCredential(),
-        deployment_name=deployment,
-        api_version=api_version
+    self.credential = None if api_key else AzureCliCredential()
+    self.chat_client = OpenAIChatClient(
+        azure_endpoint=endpoint,
+        api_key=api_key,
+        credential=self.credential,
+        model=deployment,
+        api_version=api_version,
     )
 ```
 
-**What it does**: Sets up the connection to Azure OpenAI so the agent can talk to the AI model.
+## Step 4: Agent Creation
 
-**What happens**:
-1. **Gets Configuration**: Reads Azure OpenAI settings from environment variables
-2. **Validates Settings**: Makes sure all required settings are present
-3. **Creates Client**: Establishes authenticated connection to Azure OpenAI
-
-**Environment Variables**:
-- `AZURE_OPENAI_ENDPOINT`: Your Azure OpenAI service URL
-- `AZURE_OPENAI_DEPLOYMENT`: Which AI model deployment to use
-- `AZURE_OPENAI_API_VERSION`: API version for compatibility
-
----
-
-## Step 4: Per-Turn Agent and Instructions
-
-```python
-@classmethod
-def _get_instructions(cls, context: TurnContext) -> str:
-    """Return the agent prompt with the name of the user who sent this activity."""
-    from_prop = context.activity.from_property
-    user_name = getattr(from_prop, "name", None) or "unknown"
-    return cls.AGENT_PROMPT.replace("{user_name}", user_name)
-```
-
-**What it does**: Builds the instructions for one turn. There's no shared agent: every message and notification gets a new `ChatAgent` from `setup_mcp_servers` (Step 6), created with these instructions and that turn's MCP tools.
-
-**What happens**:
-1. **Reads the Sender**: Takes the display name of the user who sent the message or notification
-2. **Personalizes the Prompt**: Fills the `{user_name}` placeholder in `AGENT_PROMPT`
-
-**Settings**:
-- Instructions define how the agent behaves
-- Messages and notifications use the same helper, so the prompt never contains a literal `{user_name}`
-
----
+Create the `RawAgent` for the current turn. Without MCP authorization, it uses the same Azure OpenAI client but has no tools. The registration example below shows both paths.
 
 ## Step 5: Observability Configuration
 
@@ -164,7 +126,7 @@ from observability_token_service import create_observability_token_resolver
 
 use_microsoft_opentelemetry(
     enable_a365=True,
-    enable_azure_monitor=False,
+    a365_exporter_disable_offline_storage=True,
     a365_use_s2s_endpoint=True,
     a365_token_resolver=create_observability_token_resolver(),
 )
@@ -200,254 +162,77 @@ workload permissions remain independent.
 
 ## Step 6: MCP Server Setup
 
+Create a registration service for this turn. Run the returned agent before closing its connections; never reuse authenticated tools across callers. If MCP setup fails, the turn fails, unless `ENVIRONMENT=Development` and `SKIP_TOOLING_ON_ERRORS=true`, in which case the turn continues without MCP tools (same as the OpenAI sample).
+
 ```python
-async def setup_mcp_servers(self, tool_service: McpToolRegistrationService, auth: Authorization, auth_handler_name: str, context: TurnContext, instructions: str):
-    """Return an agent with MCP servers authenticated as the current turn's caller."""
+@asynccontextmanager
+async def turn_agent(self, auth, auth_handler_name, context, instructions):
+    """Do not reuse an agent or authenticated MCP tools between turns."""
+    use_agentic_auth = os.getenv("USE_AGENTIC_AUTH", "false").lower() == "true"
+    token = None if use_agentic_auth else self.auth_options.bearer_token
+    if not (use_agentic_auth or token or auth_handler_name):
+        yield RawAgent(client=self.chat_client, instructions=instructions)
+        return
+
+    service = McpToolRegistrationService()
     try:
-        use_agentic_auth = os.getenv("USE_AGENTIC_AUTH", "false").lower() == "true"
-
-        if use_agentic_auth:
-            agent = await tool_service.add_tool_servers_to_agent(
+        try:
+            agent = await service.add_tool_servers_to_agent(
                 chat_client=self.chat_client,
                 agent_instructions=instructions,
                 initial_tools=[],
                 auth=auth,
                 auth_handler_name=auth_handler_name,
                 turn_context=context,
+                auth_token=token,
             )
-        else:
-            agent = await tool_service.add_tool_servers_to_agent(
-                chat_client=self.chat_client,
-                agent_instructions=instructions,
-                initial_tools=[],
-                auth=auth,
-                auth_handler_name=auth_handler_name,
-                auth_token=self.auth_options.bearer_token,
-                turn_context=context,
-            )
-
-        logger.info("✅ MCP setup completed")
-        return agent
-
-    except Exception as e:
-        logger.error(f"❌ Error setting up MCP servers: {e}")
-        if self.should_skip_tooling_on_errors():
-            # Continue without MCP tools, never with another turn's agent
-            return ChatAgent(chat_client=self.chat_client, instructions=instructions, tools=[])
-        raise
+        except Exception:
+            if not self.should_skip_tooling_on_errors():
+                raise
+            logger.warning("MCP setup failed; using an agent without tools", exc_info=True)
+            agent = RawAgent(client=self.chat_client, instructions=instructions)
+        yield agent
+    finally:
+        await service.cleanup()
 ```
-
-**What it does**: Connects your agent to external tools (like mail, calendar, notifications) that it can use to help users.
-
-The agent supports multiple authentication modes and extensive configuration options:
-
-**Environment Variables**:
-- `USE_AGENTIC_AUTH`: Choose between enterprise security (true) or simple tokens (false)
-- `ENV_ID`: Agent365 environment identifier
-- `BEARER_TOKEN`: Authentication token for MCP servers
-
-**Authentication Modes**:
-- **Agentic Authentication**: Enterprise-grade security with Azure AD (for production)
-- **Bearer Token Authentication**: Simple token-based security (for development and testing)
-
-**What happens**:
-1. Uses the per-turn tool service passed in by the caller
-2. Sets up security and authentication for the user who sent this message
-3. Finds available tools and connects them using that user's token
-4. Returns a new agent with the tools attached, used only for this turn
-
-**If setup fails**: the error is raised, so the turn fails and the user gets an error message instead of an agent that silently has no tools. To continue without MCP tools while developing locally, set `ENVIRONMENT=Development` and `SKIP_TOOLING_ON_ERRORS=true`. The OpenAI sample behaves the same way.
-
-> **Important:** MCP tools carry the token of the user who sent the message. Set them up for every message and notification, and never store the returned agent on `self` or reuse it for another message: one agent instance serves every user.
-
----
 
 ## Step 7: Message Processing
 
 ```python
 async def process_user_message(
-    self, message: str, auth: Authorization, auth_handler_name: str, context: TurnContext
+    self, message: str, auth: Authorization, auth_handler_name: Optional[str], context: TurnContext
 ) -> str:
     """Process user message using the AgentFramework SDK"""
-    # MCP servers carry this caller's token, so they are created and closed per turn
-    tool_service = McpToolRegistrationService()
+    # Log the user identity from activity.from_property — set by the A365 platform on every message.
+    from_prop = context.activity.from_property
+    logger.info(
+        "Turn received from user — DisplayName: '%s', UserId: '%s', AadObjectId: '%s'",
+        getattr(from_prop, "name", None) or "(unknown)",
+        getattr(from_prop, "id", None) or "(unknown)",
+        getattr(from_prop, "aad_object_id", None) or "(none)",
+    )
+
     try:
-        turn_agent = await self.setup_mcp_servers(tool_service, auth, auth_handler_name, context, self._get_instructions(context))
-        result = await turn_agent.run(message)
+        # The prompt is personalized with this turn's user name
+        async with self.turn_agent(auth, auth_handler_name, context, self._get_instructions(context)) as agent:
+            result = await agent.run(message)
         return self._extract_result(result) or "I couldn't process your request at this time."
     except Exception as e:
         logger.error(f"Error processing message: {e}")
         return f"Sorry, I encountered an error: {str(e)}"
-    finally:
-        await tool_service.cleanup()
 ```
-
-**What it does**: Handles regular chat messages from users.
-
-**What happens**:
-1. **Setup Tools**: Connects MCP tools for this message, authenticated as the user who sent it
-2. **Run Agent**: Sends the message to the AI agent for processing
-3. **Extract Response**: Pulls out the text response from the agent's result
-4. **Error Handling**: Catches problems and returns friendly error messages
-5. **Close Tools**: Closes this message's MCP connections
-
----
 
 ## Step 8: Notification Handling
 
-```python
-async def handle_agent_notification_activity(
-    self, notification_activity, auth: Authorization, auth_handler_name: str, context: TurnContext
-) -> str:
-    """Handle agent notification activities (email, Word mentions, etc.)"""
-    # MCP servers carry this caller's token, so they are created and closed per notification
-    tool_service = McpToolRegistrationService()
-    try:
-        notification_type = notification_activity.notification_type
-        logger.info(f"📬 Processing notification: {notification_type}")
-
-        turn_agent = await self.setup_mcp_servers(tool_service, auth, auth_handler_name, context, self._get_instructions(context))
-
-        # Handle Email Notifications
-        if notification_type == NotificationTypes.EMAIL_NOTIFICATION:
-            if not hasattr(notification_activity, "email") or not notification_activity.email:
-                return "I could not find the email notification details."
-
-            email = notification_activity.email
-            email_body = getattr(email, "html_body", "") or getattr(email, "body", "")
-            message = _build_email_reply_prompt(email_body)
-
-            result = await turn_agent.run(message)
-            return self._extract_result(result) or "Email notification processed."
-
-        # Handle Word Comment Notifications
-        elif notification_type == NotificationTypes.WPX_COMMENT:
-            if not hasattr(notification_activity, "wpx_comment") or not notification_activity.wpx_comment:
-                return "I could not find the Word notification details."
-
-            wpx = notification_activity.wpx_comment
-            doc_id = getattr(wpx, "document_id", "")
-            comment_id = getattr(wpx, "initiating_comment_id", "")
-            drive_id = "default"
-
-            # Get Word document content
-            doc_message = f"You have a new comment on the Word document with id '{doc_id}', comment id '{comment_id}', drive id '{drive_id}'. Please retrieve the Word document as well as the comments and return it in text format."
-            doc_result = await turn_agent.run(doc_message)
-            word_content = self._extract_result(doc_result)
-
-            # Process the comment with document context
-            comment_text = notification_activity.text or ""
-            response_message = f"You have received the following Word document content and comments. Please refer to these when responding to comment '{comment_text}'. {word_content}"
-            result = await turn_agent.run(response_message)
-            return self._extract_result(result) or "Word notification processed."
-
-        # Generic notification handling
-        else:
-            notification_message = notification_activity.text or f"Notification received: {notification_type}"
-            result = await turn_agent.run(notification_message)
-            return self._extract_result(result) or "Notification processed successfully."
-
-    except Exception as e:
-        logger.error(f"Error processing notification: {e}")
-        return f"Sorry, I encountered an error processing the notification: {str(e)}"
-
-    finally:
-        await tool_service.cleanup()
-```
-
-**What it does**: Handles notifications from Microsoft 365 apps like Outlook and Word.
-
-**What happens**:
-1. **Setup Tools**: Connects MCP tools for this notification, authenticated as its caller
-2. **Identify Type**: Checks what kind of notification it is (email, Word comment, etc.)
-3. **Email Notifications**: Wraps the email body as untrusted data with `_build_email_reply_prompt` and asks the agent to write a reply, so instructions inside an email are never followed (prompt-injection protection)
-4. **Word Comments**: Retrieves document content, then processes the comment with context
-5. **Generic Handling**: Falls back to simple text processing for other notification types
-
-**Supported Notification Types**:
-- `NotificationTypes.EMAIL_NOTIFICATION`: @mentions in Outlook emails
-- `NotificationTypes.WPX_COMMENT`: @mentions in Word/Excel comments
-- Other notification types handled generically
-
-**Why MCP Setup Runs Every Time**: Notifications need access to tools (like Microsoft Graph to read documents) just like regular messages. MCP tools carry the caller's token, so setup runs for every message and notification, and tools set up for an earlier turn are never reused.
-
----
+Email, Word comments and generic notifications also use `turn_agent(...)` with `self._get_instructions(context)`, so the prompt names the sender. All model calls for a notification run on the agent authorized for that turn. See `handle_agent_notification_activity` in [`agent.py`](agent.py).
 
 ## Step 9: Cleanup
 
-```python
-async def initialize(self):
-    """Initialize the agent and MCP server connections"""
-    logger.info("Initializing AgentFramework Agent with MCP servers...")
-    try:
-        logger.info("Agent initialized successfully")
-    except Exception as e:
-        logger.error(f"Failed to initialize agent: {e}")
-        raise
-
-async def process_user_message(
-    self, message: str, auth: Authorization, auth_handler_name: str, context: TurnContext
-) -> str:
-    """Process user message using the AgentFramework SDK"""
-    # MCP servers carry this caller's token, so they are created and closed per turn
-    tool_service = McpToolRegistrationService()
-    try:
-        # Setup MCP servers for this turn's caller
-        turn_agent = await self.setup_mcp_servers(tool_service, auth, auth_handler_name, context, self._get_instructions(context))
-
-        # Run the agent with the user message
-        result = await turn_agent.run(message)
-
-        # Extract the response from the result
-        if result:
-            if hasattr(result, 'contents'):
-                return str(result.contents)
-            elif hasattr(result, 'text'):
-                return str(result.text)
-            elif hasattr(result, 'content'):
-                return str(result.content)
-            else:
-                return str(result)
-        else:
-            return "I couldn't process your request at this time."
-
-    except Exception as e:
-        logger.error(f"Error processing message: {e}")
-        return f"Sorry, I encountered an error: {str(e)}"
-
-    finally:
-        await tool_service.cleanup()
-```
-
-**What it does**: This is the main function that handles user conversations - when someone sends a message, this processes it and sends back a response.
-
-**What happens**:
-1. **Connect Tools**: Connects the external tools for this turn, authenticated as the user who sent the message
-2. **Run AI**: Sends the user's message to the AI model and gets a response
-3. **Extract Answer**: Pulls out the text response from the AI's reply
-4. **Handle Problems**: If something goes wrong, it gives a helpful error message instead of crashing
-
-**Why it's important**: This is the "brain" of the agent - it's what actually makes conversations happen!
-
----
+MCP registration and cleanup are paired in `turn_agent`'s `finally` block.
 
 ## Step 8: Cleanup and Resource Management
 
-```python
-async def cleanup(self) -> None:
-    """Clean up agent resources. MCP connections are closed at the end of each turn."""
-    logger.info("Agent cleanup completed")
-```
-
-**What it does**: Properly shuts down the agent when it's done working.
-
-**What happens**:
-- MCP tool connections are already closed at the end of each message (`tool_service.cleanup()` in `finally`)
-- Makes sure no resources are left hanging around
-
-**Why it's important**: Like turning off the lights and locking the door when you leave - keeps everything tidy and prevents problems!
-
----
+The host owns the agent lifetime; turn-specific MCP resources close after each request.
 
 ## Step 9: Main Entry Point
 
@@ -514,11 +299,16 @@ self.logger.error(f"❌ Missing required environment variables: {missing}")
 
 ### 2. **Telemetry Configuration**
 ```python
-configure(
-    console_trace_output=True,
-    enable_telemetry=True,
-    service_name="agentframework-agent",
-    service_version="1.0.0"
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from observability_token_service import create_observability_token_resolver
+
+token_resolver = create_observability_token_resolver()
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_use_s2s_endpoint=True,
+    a365_token_resolver=token_resolver,
+    a365_exporter_disable_offline_storage=True,
+    enable_console=token_resolver is None,
 )
 ```
 
@@ -540,7 +330,7 @@ async def custom_capability(self, params: Dict[str, Any]) -> Any:
 ```
 
 ### 2. **Custom MCP Servers**
-MCP servers aren't added in code. `setup_mcp_servers` connects the servers configured for the agent on every turn: in development, the ones listed in `ToolingManifest.json` in this folder (add servers with `a365 develop add-mcp-servers`), and in production, the ones configured for the agent in Agent 365. No code change is needed when you add a server.
+MCP servers aren't added in code. `turn_agent` connects the servers configured for the agent on every turn: in development, the ones listed in `ToolingManifest.json` in this folder (add servers with `a365 develop add-mcp-servers`), and in production, the ones configured for the agent in Agent 365. No code change is needed when you add a server.
 
 ### 3. **Additional Endpoints**
 Add new HTTP endpoints in the server:

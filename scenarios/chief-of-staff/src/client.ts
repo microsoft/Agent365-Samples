@@ -8,18 +8,7 @@ configDotenv({ override: true });
 import { randomUUID } from 'node:crypto';
 import { Agent, run } from '@openai/agents';
 import { Authorization, TurnContext } from '@microsoft/agents-hosting';
-import { AgenticTokenCacheInstance } from '@microsoft/agents-a365-observability-hosting';
-import {
-  ObservabilityManager,
-  InferenceScope,
-  Builder,
-  InferenceOperationType,
-  InferenceDetails,
-  Agent365ExporterOptions,
-  ObservabilityConfiguration,
-} from '@microsoft/agents-a365-observability';
-import { DefaultConfigurationProvider } from '@microsoft/agents-a365-runtime';
-import { OpenAIAgentsTraceInstrumentor } from '@microsoft/agents-a365-observability-extensions-openai';
+import { InferenceScope, InferenceOperationType, type InferenceDetails } from '@microsoft/opentelemetry';
 
 import { buildAgentDetails, buildRequest, buildUserDetails, instrumentMcpServers, instrumentTools } from './observability';
 import { configureOpenAIClient, getModelName, isFoundryEndpoint } from './openai-config';
@@ -49,40 +38,6 @@ export interface Client {
    */
   getPeopleOpts(): { authorization: Authorization; context: TurnContext; authHandlerName: string };
 }
-
-// ─── Observability ─────────────────────────────────────────────────────────
-// Export is opt-in: only ENABLE_A365_OBSERVABILITY_EXPORTER=true|1|yes|on
-// enables it. A missing or other value keeps spans in-process (local and
-// Playground runs never export by accident).
-const observabilityConfigProvider = new DefaultConfigurationProvider(
-  () =>
-    new ObservabilityConfiguration({
-      isObservabilityExporterEnabled: () =>
-        ['true', '1', 'yes', 'on'].includes(
-          process.env.ENABLE_A365_OBSERVABILITY_EXPORTER?.trim().toLowerCase() ?? ''
-        ),
-    })
-);
-
-export const a365Observability = ObservabilityManager.configure((builder: Builder) => {
-  const exporterOptions = new Agent365ExporterOptions();
-  // A single capture turn emits well over 10 spans once tool calls are traced.
-  exporterOptions.maxQueueSize = 512;
-  builder.withService('Chief of Staff Agent', '0.1.0').withExporterOptions(exporterOptions);
-  builder.withConfigurationProvider(observabilityConfigProvider);
-  builder.withTokenResolver((agentId: string, tenantId: string) =>
-    AgenticTokenCacheInstance.getObservabilityToken(agentId, tenantId)
-  );
-});
-
-const openAIAgentsTraceInstrumentor = new OpenAIAgentsTraceInstrumentor({
-  enabled: true,
-  tracerName: 'openai-agent-auto-instrumentation',
-  tracerVersion: '0.1.0',
-});
-
-a365Observability.start();
-openAIAgentsTraceInstrumentor.enable();
 
 // ─── System instructions ───────────────────────────────────────────────────
 const AGENT_INSTRUCTIONS = `You are the Chief of Staff Teammate, an autonomous AI colleague that runs the operating rhythm of a leader and their team.

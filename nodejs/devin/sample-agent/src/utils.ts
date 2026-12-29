@@ -4,9 +4,9 @@
 import {
   AgentDetails,
   InvokeAgentScopeDetails,
-  Request,
+  A365Request,
   UserDetails,
-} from "@microsoft/agents-a365-observability";
+} from "@microsoft/opentelemetry";
 import { TurnContext } from "@microsoft/agents-hosting";
 
 // Helper functions to extract agent and tenant details from context
@@ -57,7 +57,7 @@ function getTenantId(context: TurnContext): string {
   return tenantId;
 }
 
-export function getRequest(context: TurnContext): Request {
+export function getRequest(context: TurnContext): A365Request {
   return {
     content: context.activity.text || "Unknown text",
     conversationId: context.activity.conversation?.id,

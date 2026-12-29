@@ -1,85 +1,49 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Sample: Agent 365 SDK alongside an existing Azure Monitor OpenTelemetry setup.
-
-Demonstrates the recommended initialization order:
-
-  1. Initialize your existing OTel stack first (Azure Monitor here).
-  2. Then call Agent 365 `configure()` — it detects the existing TracerProvider
-     and adds its processors to it. Both backends receive spans.
-  3. Then install the OpenAI Agents SDK instrumentor (it requires A365 to be
-     configured first). It auto-instruments your agent — no manual span code.
-
-Run with: ``python main.py``
-"""
+"""OpenAI Agents tracing to Azure Monitor with optional Agent 365 export."""
 
 import json
 import os
 from contextlib import nullcontext
 
+from agents import Agent, Runner, function_tool, set_trace_processors
 from dotenv import load_dotenv
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from microsoft.opentelemetry.a365.core import (
+    BaggageBuilder,
+)
+from opentelemetry import trace
+from opentelemetry.sdk.resources import Resource
+
+from observability_token_service import create_observability_token_resolver, prepare_trace_export
 
 load_dotenv()
 
-# ---------------------------------------------------------------------------
-# Step 1 — Existing OTel setup (Azure Monitor / Application Insights).
-# This is what an app already has in production today.
-# ---------------------------------------------------------------------------
-from azure.monitor.opentelemetry import configure_azure_monitor
-
-_app_insights_conn = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING")
-if not _app_insights_conn:
-    raise SystemExit(
-        "APPLICATIONINSIGHTS_CONNECTION_STRING is not set. "
-        "Copy .env.template to .env and fill in your Application Insights "
-        "connection string. See README.md for setup steps."
-    )
-configure_azure_monitor(connection_string=_app_insights_conn)
-
-# ---------------------------------------------------------------------------
-# Step 2 — Agent 365 SDK `configure()`.
-# Detects the TracerProvider set in Step 1 and adds its processors to it.
-# Both Azure Monitor and the Agent 365 exporter now receive spans.
-# ---------------------------------------------------------------------------
-from microsoft_agents_a365.observability.core import configure
-from microsoft_agents_a365.observability.core.exporters.agent365_exporter_options import Agent365ExporterOptions
-from microsoft_agents_a365.observability.core.middleware.baggage_builder import BaggageBuilder
-from observability_token_service import create_observability_token_resolver
-
-
+# A single provider owns both destinations and instruments installed frameworks.
+prepare_trace_export()
 token_resolver = create_observability_token_resolver()
-
-
-_configure_ok = configure(
-    service_name=os.environ.get("AGENT_SERVICE_NAME", "sample-agent-azure-monitor"),
-    service_namespace="agent365-samples",
-    exporter_options=Agent365ExporterOptions(
-        use_s2s_endpoint=True,
-        token_resolver=token_resolver,
-    ),
-)
-if not _configure_ok:
-    raise SystemExit(
-        "Agent 365 observability configuration failed. See logs for details."
-    )
-
-# ---------------------------------------------------------------------------
-# Step 2b — Install the OpenAI Agents SDK instrumentor.
-# Must run AFTER `configure()` — the instrumentor raises RuntimeError otherwise.
-# ---------------------------------------------------------------------------
-from microsoft_agents_a365.observability.extensions.openai import (
-    OpenAIAgentsTraceInstrumentor,
+connection_string = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING")
+if not connection_string:
+    raise SystemExit("Set APPLICATIONINSIGHTS_CONNECTION_STRING in .env (see README.md).")
+# The only trace destinations are Azure Monitor and optional Agent 365, not OpenAI.
+set_trace_processors([])
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_use_s2s_endpoint=True,
+    a365_token_resolver=token_resolver,
+    a365_exporter_disable_offline_storage=True,
+    enable_azure_monitor=True,
+    azure_monitor_connection_string=connection_string,
+    resource=Resource.create({
+        "service.name": os.getenv("OTEL_SERVICE_NAME", "sample-agent-azure-monitor"),
+        "service.namespace": "agent365-samples",
+    }),
 )
 
-OpenAIAgentsTraceInstrumentor().instrument()
-
 # ---------------------------------------------------------------------------
-# Step 3 — Build the tool-calling agent (auto-instrumented).
+# Build the tool-calling agent (auto-instrumented).
 # ---------------------------------------------------------------------------
-from agents import Agent, Runner, function_tool
-
-
 @function_tool
 def get_weather(city: str) -> str:
     """Return the current weather for ``city`` as a JSON string."""
@@ -96,11 +60,8 @@ agent = Agent(
 )
 
 # ---------------------------------------------------------------------------
-# Step 4 — Run a single turn and exit, flushing spans on the way out.
+# Run a single turn and exit, flushing spans on the way out.
 # ---------------------------------------------------------------------------
-from opentelemetry import trace
-
-
 def main() -> None:
     # This standalone demo has no incoming turn carrying an agent/tenant identity.
     context = (

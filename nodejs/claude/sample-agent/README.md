@@ -23,7 +23,6 @@ This sample demonstrates how to build an agent using Claude in Node.js with the 
 This sample uses the following Microsoft Agents and Agent 365 packages:
 
 - [@microsoft/agents-a365-notifications - npm](https://www.npmjs.com/package/@microsoft/agents-a365-notifications)
-- [@microsoft/agents-a365-tooling - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling)
 - [@microsoft/agents-a365-tooling-extensions-claude - npm](https://www.npmjs.com/package/@microsoft/agents-a365-tooling-extensions-claude)
 - [@microsoft/agents-activity - npm](https://www.npmjs.com/package/@microsoft/agents-activity)
 - [@microsoft/agents-hosting - npm](https://www.npmjs.com/package/@microsoft/agents-hosting)
@@ -35,7 +34,7 @@ For comprehensive documentation and guidance on building agents with the Microso
 >
 > To run the template in your local dev machine, you will need:
 >
-> - [Node.js](https://nodejs.org/), supported versions: 18.x or higher
+> - Node.js 22.23.4+ on 22.x, 24.22.1+ on 24.x, or 26.12.1+
 > - [Microsoft 365 Agents Toolkit Visual Studio Code Extension](https://aka.ms/teams-toolkit) latest version
 > - Prepare your own Anthropic API credentials
 > - Azure CLI signed in with `az login`
@@ -51,6 +50,8 @@ For comprehensive documentation and guidance on building agents with the Microso
 `src/index.ts` imports the observability bootstrap first. With
 `useS2SEndpoint: true` and the app-only `tokenResolver`, OBS posts to
 `/observabilityService/tenants/{tenant}/otlp/agents/{agent}/traces?api-version=1`.
+Export is opt-in (`ENABLE_A365_OBSERVABILITY_EXPORTER=true`) and network-only.
+Leave the retired `ENABLE_A365_OBSERVABILITY_PER_REQUEST_EXPORT` switch unset; the sample rejects per-request token export.
 The resolver uses `AGENT365_OBS_TENANT_ID`, `AGENT365_OBS_AGENT_ID`,
 `AGENT365_OBS_BLUEPRINT_CLIENT_ID`, and `AGENT365_OBS_BLUEPRINT_CLIENT_SECRET`;
 `AGENT365_OBS_AGENT_ID` must be the actual agent instance client ID. Business MCP,
@@ -212,10 +213,16 @@ try {
 This sample uses the [`@microsoft/opentelemetry`](https://www.npmjs.com/package/@microsoft/opentelemetry) distro, initialised in `src/otel.ts`:
 
 ```typescript
-import { useMicrosoftOpenTelemetry, shutdownMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
-import { createObservabilityTokenResolver } from './observability-token-service';
+import { useMicrosoftOpenTelemetry } from '@microsoft/opentelemetry';
+import { createObservabilityTokenResolver, isObservabilityExportEnabled } from './observability-token-service';
 useMicrosoftOpenTelemetry({
-  a365: { enabled: true, useS2SEndpoint: true, tokenResolver: createObservabilityTokenResolver() },
+  a365: {
+    enabled: true,
+    useS2SEndpoint: true,
+    enableObservabilityExporter: isObservabilityExportEnabled(),
+    durableDelivery: { enabled: false },
+    tokenResolver: createObservabilityTokenResolver(),
+  },
 });
 ```
 
@@ -313,8 +320,9 @@ AADSTS7000216: 'client_assertion', 'client_secret' or 'request' is required
 For issues, questions, or feedback:
 
 - **Issues**: Please file issues in the [GitHub Issues](https://github.com/microsoft/Agent365-nodejs/issues) section
-- **Documentation**: See the [Microsoft Agents 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
-- **Security**: For security issues, please see [SECURITY.md](SECURITY.md)
+- **Getting help**: See [SUPPORT.md](../../../SUPPORT.md) for how to file issues and get help
+- **Documentation**: See the [Microsoft Agent 365 Developer documentation](https://learn.microsoft.com/microsoft-agent-365/developer/)
+- **Security**: For security issues, please see [SECURITY.md](../../../SECURITY.md)
 
 ## Contributing
 
@@ -339,4 +347,4 @@ Microsoft, Windows, Microsoft Azure and/or other Microsoft products and services
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 
-Licensed under the MIT License - see the [LICENSE](LICENSE.md) file for details.
+Licensed under the MIT License - see the [LICENSE](../../../LICENSE.md) file for details.

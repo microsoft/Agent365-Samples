@@ -12,9 +12,9 @@ import {
   AgentDetails,
   InferenceDetails,
   BaggageBuilder,
-  Request,
+  A365Request,
   UserDetails,
-} from '@microsoft/agents-a365-observability';
+} from '@microsoft/opentelemetry';
 
 /**
  * Client interface for interacting with Copilot Studio agents.
@@ -119,7 +119,7 @@ class McsClient implements Client {
       agentBlueprintId: activity.recipient?.agenticAppBlueprintId,
       agentAUID: activity.recipient?.aadObjectId,
     };
-    const request: Request = {
+    const request: A365Request = {
       content: prompt,
       conversationId: activity.conversation?.id || this.conversationId,
       sessionId: activity.conversation?.id || this.conversationId,

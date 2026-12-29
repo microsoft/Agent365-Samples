@@ -29,7 +29,7 @@ param(
     [string]$WorkingDirectory
 )
 
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'Stop'
 
 Write-Host "=== SDK Version Information ===" -ForegroundColor Cyan
 Write-Host "Runtime: $Runtime" -ForegroundColor Gray
@@ -45,7 +45,8 @@ switch ($Runtime) {
         Push-Location $WorkingDirectory
         try {
             # Get installed packages using uv
-            $pipList = uv pip list --format=json 2>$null | ConvertFrom-Json
+            $pipList = uv pip list --format=json | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "Could not read the installed Python packages in $WorkingDirectory" }
             
             if ($pipList) {
                 # Agent 365 SDK packages (check first for exclusion from Agents SDK list)
@@ -84,7 +85,7 @@ switch ($Runtime) {
                 }
             }
             else {
-                Write-Host "Could not retrieve package list" -ForegroundColor Red
+                throw "No installed Python packages found in $WorkingDirectory"
             }
         }
         finally {
@@ -97,70 +98,14 @@ switch ($Runtime) {
         
         Push-Location $WorkingDirectory
         try {
-            # Read package.json
-            $packageJson = Get-Content "package.json" -Raw | ConvertFrom-Json
-            
-            # Get installed versions from node_modules
-            $nodeModulesPath = Join-Path $WorkingDirectory "node_modules"
-            
-            # Microsoft Agents SDK packages
-            $agentsPackages = @(
-                '@microsoft/agents-hosting',
-                '@microsoft/agents-activity'
-            )
-            
-            # Agent 365 SDK packages
-            $a365Packages = @(
-                '@microsoft/agents-a365-notifications',
-                '@microsoft/agents-a365-observability',
-                '@microsoft/agents-a365-observability-hosting',
-                '@microsoft/agents-a365-runtime',
-                '@microsoft/agents-a365-tooling',
-                '@microsoft/agents-a365-tooling-extensions-claude',
-                '@microsoft/agents-a365-tooling-extensions-langchain',
-                '@microsoft/agents-a365-tooling-extensions-openai'
-            )
-            
-            Write-Host ""
-            Write-Host "Microsoft Agents SDK Packages:" -ForegroundColor Green
-            foreach ($pkg in $agentsPackages) {
-                # Handle scoped packages (e.g., @microsoft/agents-sdk)
-                $pkgPathParts = $pkg -split '/'
-                $pkgPath = $nodeModulesPath
-                foreach ($part in $pkgPathParts) {
-                    $pkgPath = Join-Path $pkgPath $part
-                }
-                $pkgPath = Join-Path $pkgPath "package.json"
-                if (Test-Path $pkgPath) {
-                    $pkgJson = Get-Content $pkgPath -Raw | ConvertFrom-Json
-                    Write-Host "  $($pkg): $($pkgJson.version)"
-                    $versions += [PSCustomObject]@{
-                        Category = "Microsoft Agents SDK"
-                        Package = $pkg
-                        Version = $pkgJson.version
-                    }
-                }
-            }
-            
-            Write-Host ""
-            Write-Host "Microsoft Agent 365 SDK Packages:" -ForegroundColor Green
-            foreach ($pkg in $a365Packages) {
-                # Handle scoped packages (e.g., @microsoft/agents-a365-runtime)
-                $pkgPathParts = $pkg -split '/'
-                $pkgPath = $nodeModulesPath
-                foreach ($part in $pkgPathParts) {
-                    $pkgPath = Join-Path $pkgPath $part
-                }
-                $pkgPath = Join-Path $pkgPath "package.json"
-                if (Test-Path $pkgPath) {
-                    $pkgJson = Get-Content $pkgPath -Raw | ConvertFrom-Json
-                    Write-Host "  $($pkg): $($pkgJson.version)"
-                    $versions += [PSCustomObject]@{
-                        Category = "Microsoft Agent 365 SDK"
-                        Package = $pkg
-                        Version = $pkgJson.version
-                    }
-                }
+            # Query the installed tree, including nested copies (not just hoisted packages).
+            if (-not (Test-Path node_modules -PathType Container)) { throw "Run npm install in $WorkingDirectory first" }
+            $packages = npm query '[name^="@microsoft/agents-"]' | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw "Could not read the installed npm packages in $WorkingDirectory" }
+            foreach ($pkg in $packages) {
+                $category = if ($pkg.name -like '@microsoft/agents-a365-*') { "Microsoft Agent 365 SDK" } else { "Microsoft Agents SDK" }
+                Write-Host "  $($pkg.name): $($pkg.version)"
+                $versions += [PSCustomObject]@{ Category = $category; Package = $pkg.name; Version = $pkg.version }
             }
         }
         finally {
@@ -173,38 +118,15 @@ switch ($Runtime) {
         
         Push-Location $WorkingDirectory
         try {
-            # Find .csproj file
-            $csproj = Get-ChildItem -Filter "*.csproj" | Select-Object -First 1
-            
-            if ($csproj) {
-                # Get package references from project
-                $packages = dotnet list package --format json 2>$null | ConvertFrom-Json
-                
-                if ($packages -and $packages.projects) {
-                    foreach ($project in $packages.projects) {
-                        foreach ($framework in $project.frameworks) {
-                            foreach ($pkg in $framework.topLevelPackages) {
-                                $isAgentsSdk = $pkg.id -like 'Microsoft.Agents.*'
-                                $isA365Sdk = $pkg.id -like 'Microsoft.Agents.A365.*'
-                                
-                                if ($isAgentsSdk -and -not $isA365Sdk) {
-                                    Write-Host "  $($pkg.id): $($pkg.resolvedVersion)" -ForegroundColor Gray
-                                    $versions += [PSCustomObject]@{
-                                        Category = "Microsoft Agents SDK"
-                                        Package = $pkg.id
-                                        Version = $pkg.resolvedVersion
-                                    }
-                                }
-                                elseif ($isA365Sdk) {
-                                    Write-Host "  $($pkg.id): $($pkg.resolvedVersion)" -ForegroundColor Gray
-                                    $versions += [PSCustomObject]@{
-                                        Category = "Microsoft Agent 365 SDK"
-                                        Package = $pkg.id
-                                        Version = $pkg.resolvedVersion
-                                    }
-                                }
-                            }
-                        }
+            $packages = dotnet list package --no-restore --include-transitive --format json | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or -not $packages.projects) { throw "Could not read the restored .NET packages in $WorkingDirectory" }
+            foreach ($project in $packages.projects) {
+                foreach ($framework in $project.frameworks) {
+                    foreach ($pkg in (@($framework.topLevelPackages) + @($framework.transitivePackages))) {
+                        if ($pkg.id -notlike 'Microsoft.Agents.*') { continue }
+                        $category = if ($pkg.id -like 'Microsoft.Agents.A365.*') { "Microsoft Agent 365 SDK" } else { "Microsoft Agents SDK" }
+                        Write-Host "  $($pkg.id): $($pkg.resolvedVersion)"
+                        $versions += [PSCustomObject]@{ Category = $category; Package = $pkg.id; Version = $pkg.resolvedVersion }
                     }
                 }
             }
@@ -213,6 +135,15 @@ switch ($Runtime) {
             Pop-Location
         }
     }
+}
+
+$incompatible = $versions | Where-Object {
+    $_.Category -eq "Microsoft Agent 365 SDK" -and
+    ($_.Version -notmatch '^3\.\d+\.\d+$' -or $_.Package -match 'a365[._-]observability')
+}
+if ($incompatible) {
+    $details = ($incompatible | ForEach-Object { "$($_.Package) $($_.Version)" }) -join ', '
+    throw "Expected stable Agent 365 SDK v3 packages in $WorkingDirectory; found $details"
 }
 
 # Output to GitHub Actions step summary if available

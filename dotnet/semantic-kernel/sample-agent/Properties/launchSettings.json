@@ -7,7 +7,7 @@
         "ASPNETCORE_ENVIRONMENT": "Development",
         "SKIP_TOOLING_ON_ERRORS": "true"
       },
-      "applicationUrl": "https://localhost:64896;http://localhost:64897"
+      "applicationUrl": "http://localhost:3978"
     },
     "Sample Agent with Bearer Token Support": {
       "commandName": "Project",
@@ -17,7 +17,7 @@
         "BEARER_TOKEN": "",
         "SKIP_TOOLING_ON_ERRORS": "true"
       },
-      "applicationUrl": "https://localhost:64896;http://localhost:64897"
+      "applicationUrl": "http://localhost:3978"
     }
   }
 }

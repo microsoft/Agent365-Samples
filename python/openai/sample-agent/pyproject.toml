@@ -33,33 +33,12 @@ dependencies = [
     "typing-extensions>=4.0.0",
 
     # Microsoft Agent 365 SDK packages
-    "microsoft_agents_a365_tooling >= 0.1.0",
-    "microsoft_agents_a365_tooling_extensions_openai >= 0.1.0",
-    "microsoft_agents_a365_observability_core >= 1.0.0",
-    "microsoft_agents_a365_observability_extensions_openai >= 0.1.0",
-    "microsoft_agents_a365_notifications >= 0.1.0",
+    "microsoft-agents-a365-tooling==3.0.0",
+    "microsoft-agents-a365-tooling-extensions-openai==3.0.0",
+    "microsoft-opentelemetry==1.6.0",
+    "microsoft-agents-a365-notifications==3.0.0",
 ]
 requires-python = ">=3.11"
-
-# Package index configuration
-# PyPI is the default/primary source, local packages are fallback
-[[tool.uv.index]]
-name = "pypi"
-url = "https://pypi.org/simple"
-default = true
-
-# Allow pre-release versions for Microsoft Agent 365 SDK packages
-# This ensures we always get the latest features and fixes
-[tool.uv.sources]
-microsoft_agents_a365_tooling = { index = "pypi" }
-microsoft_agents_a365_tooling_extensions_openai = { index = "pypi" }
-microsoft_agents_a365_observability_core = { index = "pypi" }
-microsoft_agents_a365_observability_extensions_openai = { index = "pypi" }
-microsoft_agents_a365_notifications = { index = "pypi" }
-microsoft_agents_a365_runtime = { index = "pypi" }
-
-[tool.uv]
-prerelease = "allow"
 
 [project.optional-dependencies]
 dev = [

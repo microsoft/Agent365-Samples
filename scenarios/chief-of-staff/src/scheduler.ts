@@ -477,12 +477,9 @@ async function fireInAuthedContext(
       process.env.connections__service_connection__settings__clientId?.trim() ||
       '';
     await (deps.adapter as any).continueConversation(botAppId, cachedRef, async (ctx: TurnContext) => {
-      // Cron/poller turns never pass through the adapter's BaggageMiddleware,
-      // and the token cached on the last inbound turn may have expired hours
-      // ago — re-establish both or the batch is dropped.
+      // Cron/poller turns bypass BaggageMiddleware; restore their agent/tenant context.
       await runWithObservabilityContext(
         ctx,
-        deps.authorization,
         async () => {
           const state = {} as TurnState;
           const client = await getClient(

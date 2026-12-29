@@ -31,6 +31,10 @@ jobs:
     name: Node.js LangChain
     uses: ./.github/workflows/ci-nodejs-langchain-sampleagent.yml
 
+  nodejs-googleadk:
+    name: Node.js Google ADK
+    uses: ./.github/workflows/ci-nodejs-googleadk-sampleagent.yml
+
   nodejs-openai:
     name: Node.js OpenAI
     uses: ./.github/workflows/ci-nodejs-openai-sampleagent.yml
@@ -65,6 +69,10 @@ jobs:
     name: Chief of Staff Scenario
     uses: ./.github/workflows/ci-scenario-chief-of-staff.yml
 
+  scenario-scrum-master:
+    name: Scrum Master Scenario
+    uses: ./.github/workflows/ci-scenario-scrum-master.yml
+
   # Final status check - ALWAYS runs and reports success
   # This is the ONLY check you need to mark as "Required" in branch protection
   ci-status:
@@ -75,6 +83,7 @@ jobs:
       - dotnet-semantickernel
       - nodejs-claude
       - nodejs-langchain
+      - nodejs-googleadk
       - nodejs-openai
       - nodejs-vercelsdk
       - python-agentframework
@@ -83,21 +92,22 @@ jobs:
       - python-claude
       - observability
       - scenario-chief-of-staff
+      - scenario-scrum-master
     if: always()
     steps:
       - name: Check CI Status
         run: |
           echo "Checking CI job results..."
-          
+
           # Get all job results (skipped jobs are fine, failed jobs are not)
-          results="${{ needs.dotnet-agentframework.result }} ${{ needs.dotnet-semantickernel.result }} ${{ needs.nodejs-claude.result }} ${{ needs.nodejs-langchain.result }} ${{ needs.nodejs-openai.result }} ${{ needs.nodejs-vercelsdk.result }} ${{ needs.python-agentframework.result }} ${{ needs.python-googleadk.result }} ${{ needs.python-openai.result }} ${{ needs.python-claude.result }} ${{ needs.observability.result }} ${{ needs.scenario-chief-of-staff.result }}"
-          
+          results="${{ needs.dotnet-agentframework.result }} ${{ needs.dotnet-semantickernel.result }} ${{ needs.nodejs-claude.result }} ${{ needs.nodejs-langchain.result }} ${{ needs.nodejs-googleadk.result }} ${{ needs.nodejs-openai.result }} ${{ needs.nodejs-vercelsdk.result }} ${{ needs.python-agentframework.result }} ${{ needs.python-googleadk.result }} ${{ needs.python-openai.result }} ${{ needs.python-claude.result }} ${{ needs.observability.result }} ${{ needs.scenario-chief-of-staff.result }} ${{ needs.scenario-scrum-master.result }}"
+
           echo "Job results: $results"
-          
+
           # Check if any job failed or was cancelled
           if echo "$results" | grep -qE "failure|cancelled"; then
             echo "❌ One or more CI jobs failed or were cancelled"
             exit 1
           fi
-          
+
           echo "✅ All CI jobs passed"

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -20,12 +20,15 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.11" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="FluentAssertions" Version="6.12.0" />
     <PackageReference Include="Azure.Identity" Version="1.17.1" Aliases="global,ObservabilityIdentity" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\dotnet\copilot-studio\sample-agent\CopilotStudioSampleAgent.csproj" />
+    <Compile Include="..\..\dotnet\copilot-studio\sample-agent\Observability\ObservabilityAppTokenProvider.cs" Link="CopilotStudioObservabilityAppTokenProvider.cs" />
+    <Compile Include="..\..\dotnet\copilot-studio\sample-agent\Observability\ObservabilityAppTokenFactory.cs" Link="CopilotStudioObservabilityAppTokenFactory.cs" />
     <Compile Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenProvider.cs" Link="ObservabilityAppTokenProvider.cs" />
     <Compile Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenFactory.cs" Link="ObservabilityAppTokenFactory.cs" />
     <None Include="..\..\dotnet\agent-framework\sample-agent\Observability\ObservabilityAppTokenProvider.cs" Link="ObservabilityFixtures\AgentFrameworkObservabilityAppTokenProvider.cs" CopyToOutputDirectory="PreserveNewest" />
