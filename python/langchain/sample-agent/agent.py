@@ -14,7 +14,6 @@ from langgraph.prebuilt import create_react_agent
 
 from mcp_tool_registration_service import McpToolRegistrationService
 
-# A365 Observability — best-effort instrumentation (verify against official sample)
 from microsoft.opentelemetry.a365.core import (
     AgentDetails,
     BaggageBuilder,

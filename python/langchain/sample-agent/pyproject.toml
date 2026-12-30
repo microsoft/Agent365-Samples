@@ -42,13 +42,6 @@ dependencies = [
 ]
 requires-python = ">=3.11"
 
-# Package index configuration
-# PyPI is the default/primary source
-[[tool.uv.index]]
-name = "pypi"
-url = "https://pypi.org/simple"
-default = true
-
 # Keep application dependencies stable; the telemetry distro requires these betas.
 [tool.uv]
 prerelease = "disallow"

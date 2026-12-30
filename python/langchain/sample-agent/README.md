@@ -46,16 +46,19 @@ incompatible with A365 3.x. Do not install the legacy package alongside the
 unified distribution. The LangChain MCP adapter constrains the supported MCP
 version; do not force individual packages with `--no-deps`.
 
-The December 16, 2026 validation used LangChain 1.5.3, LangChain OpenAI
-1.8.8, LangGraph 1.3.0, MCP adapters 0.3.2, Agents hosting/auth/activity
-1.10.0, A365 3.0.0, and unified telemetry 1.6.1. OpenAI adapter 1.8.9 requires core 1.9.4,
-which was unavailable from the configured Microsoft feed; core 1.9.2
-resolved with adapter 1.8.8. MCP adapters 0.3.2 requires MCP below 2.0.
-Stable OpenTelemetry distributions require some beta-numbered internal
-packages; those transitive requirements are not an opt-in to prerelease
-application dependencies.
+MCP adapters 0.3.2 requires MCP below 2.0. Stable OpenTelemetry distributions
+require some beta-numbered internal packages; those transitive requirements
+are not an opt-in to prerelease application dependencies.
 
 ---
+
+## Continuous integration
+
+The `ci-python-langchain-sampleagent.yml` reusable workflow installs development
+dependencies with `uv sync --extra dev`, checks dependency compatibility and
+imports, and runs `test_observability` and `test_runtime_reliability` with
+`unittest`. The CI orchestrator runs it on Python 3.11 and 3.12 on Windows and
+Ubuntu and includes its result in the required CI Status check.
 
 ## Quick Start — Local Development
 

@@ -52,6 +52,10 @@ jobs:
     name: Python Google ADK
     uses: ./.github/workflows/ci-python-googleadk-sampleagent.yml
 
+  python-langchain:
+    name: Python LangChain
+    uses: ./.github/workflows/ci-python-langchain-sampleagent.yml
+
   python-openai:
     name: Python OpenAI
     uses: ./.github/workflows/ci-python-openai-sampleagent.yml
@@ -88,6 +92,7 @@ jobs:
       - nodejs-vercelsdk
       - python-agentframework
       - python-googleadk
+      - python-langchain
       - python-openai
       - python-claude
       - observability
@@ -100,7 +105,7 @@ jobs:
           echo "Checking CI job results..."
 
           # Get all job results (skipped jobs are fine, failed jobs are not)
-          results="${{ needs.dotnet-agentframework.result }} ${{ needs.dotnet-semantickernel.result }} ${{ needs.nodejs-claude.result }} ${{ needs.nodejs-langchain.result }} ${{ needs.nodejs-googleadk.result }} ${{ needs.nodejs-openai.result }} ${{ needs.nodejs-vercelsdk.result }} ${{ needs.python-agentframework.result }} ${{ needs.python-googleadk.result }} ${{ needs.python-openai.result }} ${{ needs.python-claude.result }} ${{ needs.observability.result }} ${{ needs.scenario-chief-of-staff.result }} ${{ needs.scenario-scrum-master.result }}"
+          results="${{ needs.dotnet-agentframework.result }} ${{ needs.dotnet-semantickernel.result }} ${{ needs.nodejs-claude.result }} ${{ needs.nodejs-langchain.result }} ${{ needs.nodejs-googleadk.result }} ${{ needs.nodejs-openai.result }} ${{ needs.nodejs-vercelsdk.result }} ${{ needs.python-agentframework.result }} ${{ needs.python-googleadk.result }} ${{ needs.python-langchain.result }} ${{ needs.python-openai.result }} ${{ needs.python-claude.result }} ${{ needs.observability.result }} ${{ needs.scenario-chief-of-staff.result }} ${{ needs.scenario-scrum-master.result }}"
 
           echo "Job results: $results"
 

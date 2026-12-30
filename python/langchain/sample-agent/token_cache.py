@@ -3,7 +3,6 @@
 
 """App-only telemetry tokens acquired using the existing hosting connection."""
 
-# A365 Observability — best-effort instrumentation (verify against official sample)
 import asyncio
 import base64
 import json

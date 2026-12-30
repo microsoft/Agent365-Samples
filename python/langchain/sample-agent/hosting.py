@@ -39,7 +39,6 @@ from microsoft_agents_a365.notifications.models import (
     EmailResponse
 )
 
-# A365 Observability — best-effort instrumentation (verify against official sample)
 from token_cache import OBS_TOKENS
 
 import logging

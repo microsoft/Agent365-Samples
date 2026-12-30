@@ -14,7 +14,6 @@ from microsoft_agents.hosting.core.authorization import AgentAuthConfiguration
 from microsoft_agents.hosting.aiohttp import start_agent_process, jwt_authorization_middleware
 
 # Microsoft Agent 365 Observability Imports
-# A365 Observability — best-effort instrumentation (verify against official sample)
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from token_cache import OBS_TOKENS
 

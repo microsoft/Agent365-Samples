@@ -3,7 +3,6 @@
 
 """Trace individual LangChain model and tool calls using unified A365 telemetry."""
 
-# A365 Observability — best-effort instrumentation (verify against official sample)
 from uuid import UUID
 
 from langchain_core.callbacks import AsyncCallbackHandler
