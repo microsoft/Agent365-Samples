@@ -1,0 +1,54 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: CI - Build Python LangChain Sample Agent
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  validate-sample:
+    name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ./python/langchain/sample-agent
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Set up uv
+      run: python -m pip install uv==0.13.7
+
+    - name: Install dependencies
+      run: uv sync --extra dev
+
+    - name: Verify dependencies
+      run: uv pip check
+
+    - name: Test imports
+      run: uv run --no-sync python -c "import agent; import hosting; import mcp_tool_registration_service"
+
+    - name: Run sample regression tests
+      run: uv run --no-sync python -m unittest test_observability test_runtime_reliability
+
+    - name: Summary
+      if: always()
+      shell: bash
+      run: |
+        echo "### LangChain Sample - Python ${{ matrix.python-version }} on ${{ matrix.os }}" >> $GITHUB_STEP_SUMMARY

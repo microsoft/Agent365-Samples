@@ -20,6 +20,7 @@ Agent365-Samples/
 │   ├── claude/                   # Anthropic Claude orchestrator
 │   ├── crewai/                   # CrewAI orchestrator
 │   ├── google-adk/               # Google ADK orchestrator
+│   ├── langchain/                # LangChain/LangGraph orchestrator
 │   └── openai/                   # OpenAI Agents SDK orchestrator
 ├── nodejs/                        # Node.js / TypeScript samples
 │   ├── docs/design.md            # Node.js design guidelines

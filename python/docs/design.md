@@ -12,6 +12,7 @@ This document describes the design patterns and conventions for Python sample ag
 | Claude | Anthropic's Claude AI | [claude/sample-agent](../claude/sample-agent/) |
 | CrewAI | Multi-agent orchestration framework | [crewai/sample_agent](../crewai/sample_agent/) |
 | Google ADK | Google's Agent Development Kit | [google-adk/sample-agent](../google-adk/sample-agent/) |
+| LangChain | LangChain/LangGraph agent orchestration | [langchain/sample-agent](../langchain/sample-agent/) |
 | OpenAI | OpenAI Agents SDK | [openai/sample-agent](../openai/sample-agent/) |
 
 ## Project Structure
